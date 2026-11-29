@@ -126,7 +126,7 @@ $endpoint = new TransportEndpoint(
     distance: 100,                          // Distance en km
     transports: [TransportsEnum::CAR],      // Liste des transports (optionnel)
     displayAll: false,                      // Afficher tous les transports pertinents
-    occupencyRate: 2,                       // Taux d'occupation du véhicule (1 à 11)
+    occupencyRate: 2,                       // Taux de remplissage moyen du véhicule (nombre de 1 à 11, ex. 1.5)
     includeConstruction: 1,                 // Inclure les émissions de construction (0 ou 1)
     ignoreRadiativeForcing: 0               // Ignorer le forçage radiatif avion (0 ou 1)
 );
@@ -206,6 +206,8 @@ HeaterEnum::HEAT_PUMP_HEATING        // Pompe à chaleur
 HeaterEnum::PELLET_STOVE_HEATING     // Poêle à granulés
 HeaterEnum::WOOD_STOVE_HEATING       // Poêle à bois
 HeaterEnum::DISTRICT_HEATING         // Réseau de chaleur
+HeaterEnum::PELLET_BOILER_HEATING    // Chaudière à granulés
+HeaterEnum::WOOD_BOILER_HEATING      // Chaudière à bûches
 ```
 
 ### 3. Fruits et légumes
@@ -333,9 +335,9 @@ use Jokod\Impactco2Php\Enum\TransportsEnum;
 use Jokod\Impactco2Php\Exceptions\InvalidArgumentException;
 use Jokod\Impactco2Php\Exceptions\Exception as Impactco2Exception;
 
-// Validation des paramètres (ex. distance négative)
+// Validation des paramètres (ex. identifiant de transport inconnu)
 try {
-    $endpoint = new TransportEndpoint(-100);
+    $endpoint = new TransportEndpoint(100, [0]);
 } catch (InvalidArgumentException $e) {
     echo "Paramètre invalide : " . $e->getMessage();
     return;

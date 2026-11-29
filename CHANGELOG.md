@@ -2,6 +2,17 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [Non publié]
+
+### Corrigé
+
+- **HeaterEnum** : réajout des IDs `8` (`PELLET_BOILER_HEATING`) et `9` (`WOOD_BOILER_HEATING`) : l'API live `/chauffage` les accepte, seule l'OpenAPI est en retard. La lib reflète le comportement réel de l'API.
+- **TransportEndpoint** : `occupencyRate` accepte un nombre (`int|float`), comme l'OpenAPI (`type: number`).
+- **ThematicEnum** : ajout de la thématique `12` (`DELIVERY`, slug `livraison`) : acceptée par `/thematiques/ecv/{id}` en live, absente de l'OpenAPI et de `/thematiques`.
+- **TransportEndpoint** : `km = 0` est accepté (l'API renvoie 0 pour chaque transport) ; seul un `km` négatif est rejeté, car l'API renvoie alors des valeurs négatives que l'entité `Transport` refuse.
+- **HeaterEndpoint** : une surface `0` est rejetée (l'API renvoie HTTP 400 pour `m2` ≤ 0).
+- **Script** `verify_api_parity.py` : pour `/chauffage?chauffages`, les IDs live/GitHub sont fusionnés avec l'OpenAPI (retard connu de la doc).
+
 ## [1.3.6] - 2026-09-05
 
 ### Corrigé

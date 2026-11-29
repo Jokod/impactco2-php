@@ -49,6 +49,19 @@ def fetch_json_retry(url: str, timeout: int = 45, attempts: int = 3, delay: floa
     raise last_exc
 
 
+def probe_thematic_ids(max_id: int = 30) -> set[int]:
+    """IDs accepted live by /thematiques/ecv/{id} (the OpenAPI and /thematiques may omit some)."""
+    found: set[int] = set()
+    for thematic_id in range(1, max_id + 1):
+        try:
+            payload = fetch_json(f"{API_BASE}/thematiques/ecv/{thematic_id}")
+        except urllib.error.HTTPError:
+            continue
+        if isinstance(payload, dict) and payload.get("data"):
+            found.add(thematic_id)
+    return found
+
+
 def fetch_text(url: str, timeout: int = 30) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "impactco2-php-verify/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -522,8 +535,9 @@ def main() -> int:
             )
 
     # Enum ↔ OpenAPI param value sets (dynamic matching).
-    # OpenAPI is the sole source of truth for enum comparison — never enrich/replace
-    # OpenAPI values with GitHub or live probes (that hid heater IDs 8–9 drift).
+    # OpenAPI is the base for enum comparison. Exception: /chauffage?chauffages, where
+    # the OpenAPI lags the live API (IDs 8–9); the lib must mirror the live API, so
+    # upstream (GitHub/live) IDs are merged in for that param only.
     enums = load_all_enums(enum_dir)
     param_sets = collect_openapi_param_sets(openapi)
 
@@ -560,7 +574,7 @@ def main() -> int:
                     "openapi_heater_lag",
                     f"OpenAPI /chauffage?chauffages en retard vs GitHub/live: "
                     f"IDs {sorted(only_upstream)} absents de l'OpenAPI "
-                    f"(la lib doit suivre l'OpenAPI, pas le dépôt amont)",
+                    f"(la lib suit le live : ces IDs sont requis dans HeaterEnum)",
                 )
             )
         if only_openapi:
@@ -600,7 +614,20 @@ def main() -> int:
             key=lambda x: (not str(x).isdigit(), int(x) if str(x).isdigit() else x),
         )
 
+    thematic_live: set[int] | None = None
+    try:
+        thematic_live = probe_thematic_ids()
+    except Exception as exc:  # noqa: BLE001
+        issues.append(issue("warn", "thematic_probe_failed", f"Sondage thématiques impossible: {exc}"))
+
     for enum_file, openapi_path, param_name, api_vals, lib_vals in matches:
+        if thematic_live and "thematique" in openapi_path and param_name == "id":
+            hidden = thematic_live - {int(v) for v in api_vals if str(v).isdigit()}
+            if hidden:
+                notes.append(f"Thématiques live absentes de l'OpenAPI (lib alignée sur le live): {sorted(hidden)}")
+            api_vals = set(api_vals) | {str(i) for i in thematic_live}
+        if heater_upstream and ("chauffage" in openapi_path or param_name == "chauffages"):
+            api_vals = set(api_vals) | {str(i) for i in heater_upstream}
         api_cmp = values_as_comparable(api_vals)
         lib_cmp = values_as_comparable(lib_vals)
         missing = api_cmp - lib_cmp

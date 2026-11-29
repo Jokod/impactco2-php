@@ -19,7 +19,7 @@ class HeaterEndpoint extends Endpoint
      */
     public function __construct(?int $surface = null, ?array $types = null)
     {
-        if (!is_null($surface) && $surface < 0) {
+        if (!is_null($surface) && $surface <= 0) {
             throw new InvalidArgumentException('Surface must be a positive integer');
         }
 

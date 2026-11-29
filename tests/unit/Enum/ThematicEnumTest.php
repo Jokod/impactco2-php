@@ -19,6 +19,7 @@ class ThematicEnumTest extends TestCase
         $this->assertSame('Heating', ThematicEnum::getName(ThematicEnum::HEATING));
         $this->assertSame('Fruits and Vegetables', ThematicEnum::getName(ThematicEnum::FRUITS_AND_VEGETABLES));
         $this->assertSame('Digital Usage', ThematicEnum::getName(ThematicEnum::DIGITAL_USAGE));
+        $this->assertSame('Delivery', ThematicEnum::getName(ThematicEnum::DELIVERY));
         $this->assertSame('Case Studies', ThematicEnum::getName(ThematicEnum::CASE_STUDIES));
         $this->assertSame('Undefined', ThematicEnum::getName(null));
         $this->assertSame('Undefined', ThematicEnum::getName(999));
@@ -36,9 +37,15 @@ class ThematicEnumTest extends TestCase
         $this->assertSame('🔥', ThematicEnum::getEmoji(ThematicEnum::HEATING));
         $this->assertSame('🍎', ThematicEnum::getEmoji(ThematicEnum::FRUITS_AND_VEGETABLES));
         $this->assertSame('📱', ThematicEnum::getEmoji(ThematicEnum::DIGITAL_USAGE));
+        $this->assertSame('📦', ThematicEnum::getEmoji(ThematicEnum::DELIVERY));
         $this->assertSame('📚', ThematicEnum::getEmoji(ThematicEnum::CASE_STUDIES));
         $this->assertSame('❓', ThematicEnum::getEmoji(null));
         $this->assertSame('❓', ThematicEnum::getEmoji(999));
+    }
+
+    public function testGetIdFromSlugDelivery(): void
+    {
+        $this->assertSame(ThematicEnum::DELIVERY, ThematicEnum::getIdFromSlug('livraison'));
     }
 
     public function testToArray(): void
@@ -54,6 +61,7 @@ class ThematicEnumTest extends TestCase
             ThematicEnum::HEATING,
             ThematicEnum::FRUITS_AND_VEGETABLES,
             ThematicEnum::DIGITAL_USAGE,
+            ThematicEnum::DELIVERY,
             ThematicEnum::CASE_STUDIES,
         ];
         $this->assertSame($expected, ThematicEnum::toArray());

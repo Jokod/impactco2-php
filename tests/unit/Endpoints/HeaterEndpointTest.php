@@ -31,6 +31,13 @@ class HeaterEndpointTest extends TestCase
         new HeaterEndpoint(-10);
     }
 
+    public function testConstructorWithZeroSurface(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Surface must be a positive integer');
+        new HeaterEndpoint(0);
+    }
+
     public function testConstructorWithEmptyTypes(): void
     {
         $this->expectException(InvalidArgumentException::class);

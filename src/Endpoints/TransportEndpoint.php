@@ -20,7 +20,7 @@ class TransportEndpoint extends Endpoint
      *                      Example: below 500km the data of the plane will not be visible.
      * @param int[] $transports List of ids of the transports (TransportsEnum — tous les IDs OpenAPI, y compris 100–204)
      * @param bool|null $displayAll Return the emission calculation for all available transports. Otherwise return only those that make sense for the given distance
-     * @param int|null $occupencyRate The occupancy rate of the vehicle (1 to 11)
+     * @param float|int|null $occupencyRate The average occupancy rate of the vehicle (number between 1 and 11)
      * @param int|null $includeConstruction Include the construction of the vehicle
      * @param int|null $ignoreRadiativeForcing Ignore the radiative forcing of the plane
      */
@@ -28,12 +28,12 @@ class TransportEndpoint extends Endpoint
         int $distance,
         ?array $transports = null,
         ?bool $displayAll = false,
-        ?int $occupencyRate = 1,
+        int|float|null $occupencyRate = 1,
         ?int $includeConstruction = 0,
         ?int $ignoreRadiativeForcing = 0,
     ) {
-        if ($distance <= 0) {
-            throw new InvalidArgumentException('Distance must be a positive integer');
+        if ($distance < 0) {
+            throw new InvalidArgumentException('Distance must be zero or a positive integer');
         }
 
         if (!is_null($transports)) {

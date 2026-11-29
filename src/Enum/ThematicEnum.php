@@ -16,6 +16,7 @@ class ThematicEnum
     public const HEATING = 8;
     public const FRUITS_AND_VEGETABLES = 9;
     public const DIGITAL_USAGE = 10;
+    public const DELIVERY = 12;
     public const CASE_STUDIES = 13;
 
     /**
@@ -34,6 +35,7 @@ class ThematicEnum
         self::HEATING               => 'Heating',
         self::FRUITS_AND_VEGETABLES => 'Fruits and Vegetables',
         self::DIGITAL_USAGE         => 'Digital Usage',
+        self::DELIVERY              => 'Delivery',
         self::CASE_STUDIES          => 'Case Studies',
     ];
 
@@ -53,6 +55,7 @@ class ThematicEnum
         'chauffage'       => self::HEATING,
         'fruitsetlegumes' => self::FRUITS_AND_VEGETABLES,
         'usagenumerique'  => self::DIGITAL_USAGE,
+        'livraison'       => self::DELIVERY,
         'caspratiques'    => self::CASE_STUDIES,
     ];
 
@@ -100,6 +103,8 @@ class ThematicEnum
                 return '🍎';
             case self::DIGITAL_USAGE:
                 return '📱';
+            case self::DELIVERY:
+                return '📦';
             case self::CASE_STUDIES:
                 return '📚';
             default:
@@ -123,6 +128,7 @@ class ThematicEnum
             self::HEATING,
             self::FRUITS_AND_VEGETABLES,
             self::DIGITAL_USAGE,
+            self::DELIVERY,
             self::CASE_STUDIES,
         ];
     }

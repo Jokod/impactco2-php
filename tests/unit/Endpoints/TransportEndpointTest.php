@@ -38,10 +38,23 @@ class TransportEndpointTest extends TestCase
         $this->assertInstanceOf(TransportEndpoint::class, $endpoint);
     }
 
+    public function testConstructorWithFloatOccupencyRate(): void
+    {
+        $endpoint = new TransportEndpoint(100, [TransportsEnum::CAR], false, 1.5);
+        $this->assertStringContainsString('occupencyRate=1.5', $endpoint->getPath('fr'));
+    }
+
+    public function testConstructorAcceptsZeroDistance(): void
+    {
+        // The API accepts km=0 (returns 0 for every transport).
+        $this->assertStringContainsString('km=0', (new TransportEndpoint(0))->getPath('fr'));
+    }
+
     public function testConstructorWithNegativeDistance(): void
     {
+        // The API answers negative values for a negative km, which Transport rejects.
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Distance must be a positive integer');
+        $this->expectExceptionMessage('Distance must be zero or a positive integer');
         new TransportEndpoint(-100);
     }
 
