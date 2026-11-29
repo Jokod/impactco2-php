@@ -2,7 +2,7 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
-## [Non publié]
+## [2.0.0] - 2026-11-29
 
 ### Modifié (rupture de compatibilité)
 
@@ -21,6 +21,8 @@ Tous les changements notables de ce projet sont documentés dans ce fichier.
 - **TransportEndpoint** : `km = 0` est accepté (l'API renvoie 0 pour chaque transport) ; seul un `km` négatif est rejeté, car l'API renvoie alors des valeurs négatives que l'entité `Transport` refuse.
 - **HeaterEndpoint** : une surface `0` est rejetée (l'API renvoie HTTP 400 pour `m2` ≤ 0).
 - **Script** `verify_api_parity.py` : pour le chauffage et les thématiques, il tient aussi compte des IDs que l'API accepte réellement mais que sa documentation OpenAPI ne liste pas encore.
+
+[2.0.0]: https://github.com/jokod/impactco2-php/compare/1.3.6...2.0.0
 
 ## [1.3.6] - 2026-09-05
 
