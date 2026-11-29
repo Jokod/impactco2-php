@@ -22,6 +22,7 @@ Retrouvez le projet ainsi que la documentation officielle de l'API ImpactCO2 sur
   - [Détail d'une thématique](#5-détail-dune-thématique)
   - [Alimentation](#6-alimentation)
 - [Gestion des erreurs](#-gestion-des-erreurs)
+- [Migration de 1.x vers 2.0](#-migration-de-1x-vers-20)
 - [Tests](#-tests)
 - [Contribuer](#-contribuer)
 - [Licence](#-licence)
@@ -374,6 +375,20 @@ En cas d'erreur réseau ou de réponse HTTP 502, 503 ou 504, le client réessaie
 
 - `InvalidArgumentException` : Paramètres invalides (distance négative, enum inconnu, etc.)
 - `Jokod\Impactco2Php\Exceptions\Exception` : Erreurs de communication avec l'API (à ne pas confondre avec `\Exception` native PHP ; utiliser un alias comme `Impactco2Exception` pour plus de clarté)
+
+## 🔄 Migration de 1.x vers 2.0
+
+La version 2.0 repose sur les interfaces PSR (client HTTP PSR-18, requêtes PSR-17, logger PSR-3). Guzzle reste le client par défaut : **si vous utilisiez `new Client()` sans option, rien à changer**, sauf les logs. Sinon :
+
+| Avant (1.x) | Maintenant (2.0) |
+|-------------|------------------|
+| Logs sur `stderr` par défaut (Monolog) | Aucun log par défaut. Passez votre logger : `new Client(['logger' => $psr3Logger])` |
+| `execute($endpoint, ['timeout' => 5])` (options Guzzle) | Seul `['headers' => [...]]` est pris en compte. Réglez le timeout sur le client : `new Client(['http_client' => new \GuzzleHttp\Client(['timeout' => 5])])` |
+| `setHttpClient(GuzzleHttp\ClientInterface)` | `setHttpClient(Psr\Http\Client\ClientInterface)` (un `GuzzleHttp\Client` convient) |
+| Sous-classe qui surcharge `createDefaultHttpClient()` ou `createDefaultLogger()` sans type de retour | Déclarez les types de retour `Psr\Http\Client\ClientInterface` et `Psr\Log\LoggerInterface` |
+| `monolog/monolog` installé avec la librairie | Plus installé : ajoutez-le à votre projet si vous en avez besoin |
+
+Autres changements : les chauffages `8` et `9` et la thématique `12` sont disponibles, `occupencyRate` accepte un nombre décimal, et une surface `0` ou une distance négative est refusée par la librairie. Détails dans le [CHANGELOG](./CHANGELOG.md).
 
 ## 🧪 Tests
 
