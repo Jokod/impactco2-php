@@ -6,6 +6,10 @@ Discovery is dynamic from:
 - src/Endpoints/*.php (ENDPOINT, query keys, Entity::fromArray, Enum uses)
 - src/Enum/*.php (const values)
 - src/Entity/*.php (keys read in fromArray)
+
+The OpenAPI lags behind the live API for a few IDs, so for /chauffage?chauffages and
+/thematiques/ecv/{id} the IDs accepted live (GitHub / probes) are merged in: the library
+must mirror the real API.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ def fetch_json_retry(url: str, timeout: int = 45, attempts: int = 3, delay: floa
     raise last_exc
 
 
-def probe_thematic_ids(max_id: int = 30) -> set[int]:
+def probe_thematic_ids(max_id: int = 20) -> set[int]:
     """IDs accepted live by /thematiques/ecv/{id} (the OpenAPI and /thematiques may omit some)."""
     found: set[int] = set()
     for thematic_id in range(1, max_id + 1):

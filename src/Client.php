@@ -5,15 +5,17 @@ declare(strict_types = 1);
 namespace Jokod\Impactco2Php;
 
 use GuzzleHttp\Client as GuzzleClient;
-use GuzzleHttp\ClientInterface;
-use Jokod\Impactco2Php\ApiResponse;
+use GuzzleHttp\Psr7\HttpFactory;
 use Jokod\Impactco2Php\Endpoints\Endpoint;
 use Jokod\Impactco2Php\Enum\LanguagesEnum;
 use Jokod\Impactco2Php\Exceptions\Exception;
 use Jokod\Impactco2Php\Exceptions\InvalidArgumentException;
-use Monolog\Handler\StreamHandler as MonologStreamHandler;
-use Monolog\Logger;
+use Psr\Http\Client\ClientExceptionInterface;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\RequestInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 class Client
 {
@@ -36,20 +38,29 @@ class Client
 
     private ClientInterface $httpClient;
 
+    private RequestFactoryInterface $requestFactory;
+
     private LoggerInterface $logger;
 
     /**
      * Constructor.
+     *
+     * Supported config keys: `base_path`, `api_key`, `language`, `logger` (PSR-3),
+     * `http_client` (PSR-18) and `request_factory` (PSR-17). Without them, Guzzle is used
+     * (30 s timeout, 10 s connect timeout). Timeouts and proxies of a custom client are
+     * configured on that client.
      *
      * @param mixed[] $config
      */
     public function __construct(array $config = [])
     {
         $this->config = \array_merge([
-            'base_path' => self::API_BASE_PATH,
-            'api_key'   => null,
-            'language'  => LanguagesEnum::default(),
-            'logger'    => null,
+            'base_path'       => self::API_BASE_PATH,
+            'api_key'         => null,
+            'language'        => LanguagesEnum::default(),
+            'logger'          => null,
+            'http_client'     => null,
+            'request_factory' => null,
         ], $config);
 
         if (!\is_null($this->config['api_key']) && \is_string($this->config['api_key'])) {
@@ -64,11 +75,20 @@ class Client
 
         if (!is_null($this->config['logger'])) {
             $this->setLogger($this->config['logger']);
-            unset($this->config['logger']);
         } else {
             $this->setLogger($this->createDefaultLogger());
-            unset($this->config['logger']);
         }
+        unset($this->config['logger']);
+
+        if (!is_null($this->config['http_client'])) {
+            $this->setHttpClient($this->config['http_client']);
+        }
+        unset($this->config['http_client']);
+
+        if (!is_null($this->config['request_factory'])) {
+            $this->setRequestFactory($this->config['request_factory']);
+        }
+        unset($this->config['request_factory']);
 
         $this->config['base_path'] = $this->validateBasePath($this->config['base_path']);
     }
@@ -77,7 +97,7 @@ class Client
      * Call the endpoint of the API
      *
      * @param Endpoint $endpoint The config of endpoint to call
-     * @param string[] $options The options of the request
+     * @param array{headers?: array<string, string|string[]>} $options Additional request options (only `headers` is supported)
      *
      * @return ApiResponse Réponse normalisée (données hydratées en objets de la librairie)
      */
@@ -91,8 +111,8 @@ class Client
         try {
             for ($attempt = 1; $attempt <= $maxAttempts; ++$attempt) {
                 try {
-                    $response = $this->getHttpClient()->request('GET', $path, $options);
-                    $rawBody = $response->getBody()->getContents();
+                    $response = $this->getHttpClient()->sendRequest($this->createRequest($path, $options));
+                    $rawBody = (string) $response->getBody();
                     $statusCode = $response->getStatusCode();
                     $content = json_decode($rawBody, true, 512);
 
@@ -118,7 +138,7 @@ class Client
                     throw $exception;
                 } catch (Exception $e) {
                     throw $e;
-                } catch (\Exception $e) {
+                } catch (\Exception | ClientExceptionInterface $e) {
                     if ($attempt < $maxAttempts) {
                         $this->getLogger()->warning('Retrying Impact CO2 API request after network error', [
                             'attempt'     => $attempt,
@@ -132,7 +152,7 @@ class Client
                     throw $e;
                 }
             }
-        } catch (\Exception $e) {
+        } catch (\Exception | ClientExceptionInterface $e) {
             $this->getLogger()->error('Error during request', [
                 'exception' => $e,
                 'endpoint'  => $endpoint,
@@ -150,7 +170,7 @@ class Client
     /**
      * Add options to the request.
      *
-     * @param string[] $options
+     * @param array<string, mixed> $options
      *
      * @return array<string, mixed>
      */
@@ -274,6 +294,26 @@ class Client
     }
 
     /**
+     * Set the PSR-17 request factory.
+     */
+    public function setRequestFactory(RequestFactoryInterface $requestFactory): void
+    {
+        $this->requestFactory = $requestFactory;
+    }
+
+    /**
+     * Get the PSR-17 request factory.
+     */
+    public function getRequestFactory(): RequestFactoryInterface
+    {
+        if (!isset($this->requestFactory)) {
+            $this->requestFactory = $this->createDefaultRequestFactory();
+        }
+
+        return $this->requestFactory;
+    }
+
+    /**
      * Set a logger.
      *
      * @param LoggerInterface $logger
@@ -294,34 +334,48 @@ class Client
     }
 
     /**
-     * Create a default HTTP client.
-     *
-     * @return GuzzleClient
+     * Create the default PSR-18 HTTP client (Guzzle).
      */
-    protected function createDefaultHttpClient(): GuzzleClient
+    protected function createDefaultHttpClient(): ClientInterface
     {
-        $options = [
-            'base_uri'        => $this->config['base_path'],
+        return new GuzzleClient([
             'http_errors'     => false,
             'timeout'         => 30,
             'connect_timeout' => 10,
-        ];
-
-        return new GuzzleClient($options);
+        ]);
     }
 
     /**
-     * Create a default logger.
-     *
-     * @return LoggerInterface
+     * Create the default PSR-17 request factory (guzzlehttp/psr7).
      */
-    protected function createDefaultLogger()
+    protected function createDefaultRequestFactory(): RequestFactoryInterface
     {
-        $logger = new Logger('impactco2-php');
-        $handler = new MonologStreamHandler('php://stderr', Logger::NOTICE);
-        $logger->pushHandler($handler);
+        return new HttpFactory();
+    }
 
-        return $logger;
+    /**
+     * Create a default logger (silent).
+     */
+    protected function createDefaultLogger(): LoggerInterface
+    {
+        return new NullLogger();
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function createRequest(string $uri, array $options): RequestInterface
+    {
+        $request = $this->getRequestFactory()->createRequest('GET', $uri);
+
+        $headers = $options['headers'] ?? [];
+        if (\is_array($headers)) {
+            foreach ($headers as $name => $value) {
+                $request = $request->withHeader((string) $name, $value);
+            }
+        }
+
+        return $request;
     }
 
     /**

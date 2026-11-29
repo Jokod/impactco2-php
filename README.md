@@ -40,6 +40,8 @@ Installez la librairie via Composer :
 composer require jokod/impactco2-php
 ```
 
+La librairie installe **Guzzle** et l'utilise par défaut (timeout 30 s, connexion 10 s). Elle ne dépend d'aucun framework : le client HTTP reste remplaçable par n'importe quelle implémentation **PSR-18** (et **PSR-17** pour les requêtes) via les options `http_client` et `request_factory` (voir ci-dessous).
+
 ## 🚀 Démarrage rapide
 
 Voici un exemple simple pour calculer les émissions CO₂e d'un trajet en voiture :
@@ -88,7 +90,20 @@ $client = new Client([
 |--------|------|--------|-------------|
 | `api_key` | `string\|null` | `null` | Clé API (si requis par l'API) |
 | `language` | `string` | `'fr'` | Langue des résultats. Valeurs : `fr`, `en`, `es` (minuscules) ou constantes `LanguagesEnum::FR`, `LanguagesEnum::EN`, `LanguagesEnum::ES`. |
-| `logger` | `LoggerInterface\|null` | Logger par défaut | Logger personnalisé PSR-3 |
+| `logger` | `LoggerInterface\|null` | `NullLogger` | Logger PSR-3 qui reçoit les avertissements (tentatives) et erreurs de la librairie. Aucun log par défaut |
+| `http_client` | `Psr\Http\Client\ClientInterface\|null` | Client Guzzle (timeout 30 s, connexion 10 s) | Client HTTP PSR-18. Les timeouts et le proxy d'un client personnalisé se configurent sur ce client |
+| `request_factory` | `Psr\Http\Message\RequestFactoryInterface\|null` | `GuzzleHttp\Psr7\HttpFactory` | Factory PSR-17 pour construire les requêtes |
+
+Exemple avec un client et un logger fournis :
+
+```php
+$client = new Client([
+    'http_client' => $psr18Client,  // n'importe quel Psr\Http\Client\ClientInterface
+    'logger'      => $psr3Logger,   // n'importe quel Psr\Log\LoggerInterface
+]);
+```
+
+> `execute($endpoint, $options)` accepte uniquement `['headers' => [...]]` comme options de requête.
 
 **Format des réponses :** `execute()` retourne toujours une `ApiResponse` avec :
 - `getData()` : les données (objets de la librairie selon l'endpoint : `Thematic[]`, `Transport[]`, `ECV`, ou tableau brut pour Alimentation, Chauffage, Fruits et légumes)
@@ -123,7 +138,7 @@ $result = $client->execute($endpoint);
 
 ```php
 $endpoint = new TransportEndpoint(
-    distance: 100,                          // Distance en km
+    distance: 100,                          // Distance en km (≥ 0)
     transports: [TransportsEnum::CAR],      // Liste des transports (optionnel)
     displayAll: false,                      // Afficher tous les transports pertinents
     occupencyRate: 2,                       // Taux de remplissage moyen du véhicule (nombre de 1 à 11, ex. 1.5)
@@ -184,7 +199,7 @@ use Jokod\Impactco2Php\Enum\HeaterEnum;
 
 // Comparer différents types de chauffage pour 80 m²
 $endpoint = new HeaterEndpoint(
-    surface: 80,                            // Surface en m² (optionnel, défaut: 63)
+    surface: 80,                            // Surface en m², > 0 (optionnel, défaut: 63)
     types: [
         HeaterEnum::GAS_HEATING,
         HeaterEnum::ELECTRIC_HEATING,
@@ -292,6 +307,7 @@ ThematicEnum::FURNITURE                  // Meubles
 ThematicEnum::HEATING                    // Chauffage
 ThematicEnum::FRUITS_AND_VEGETABLES      // Fruits et légumes
 ThematicEnum::DIGITAL_USAGE              // Usages numériques
+ThematicEnum::DELIVERY                   // Livraison
 ThematicEnum::CASE_STUDIES               // Études de cas
 ```
 
@@ -352,6 +368,8 @@ try {
 }
 ```
 
+En cas d'erreur réseau ou de réponse HTTP 502, 503 ou 504, le client réessaie automatiquement jusqu'à 3 fois (courte pause entre chaque tentative) avant de lever l'exception. Chaque tentative est signalée au logger PSR-3 s'il est configuré.
+
 **Types d'exceptions :**
 
 - `InvalidArgumentException` : Paramètres invalides (distance négative, enum inconnu, etc.)
@@ -366,12 +384,12 @@ Exécutez les tests unitaires avec PHPUnit :
 composer install
 
 # Lancer tous les tests
-composer test
+make test
 # ou
 ./vendor/bin/phpunit
 
-# Avec couverture de code
-composer test-coverage
+# Avec couverture de code (rapport HTML dans var/coverage)
+make test-coverage
 ```
 
 ## 🛠️ Contribuer
@@ -400,6 +418,9 @@ make fix
 
 # Lancer les tests
 make test
+
+# Vérifier l'alignement avec l'API Impact CO₂ (OpenAPI + API live)
+make verify-api
 ```
 
 ## 📄 Licence

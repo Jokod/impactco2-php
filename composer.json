@@ -1,11 +1,19 @@
 {
     "name": "jokod/impactco2-php",
     "description": "Une librairie PHP permettant de comparer la consommation en CO₂e de divers équivalents",
-    "keywords": ["impact", "co2", "ademe", "impact carbone", "bilan carbone", "empreinte carbone", "co2e", "équivalent carbone"],
+    "keywords": [
+        "impact",
+        "co2",
+        "ademe",
+        "impact carbone",
+        "bilan carbone",
+        "empreinte carbone",
+        "co2e",
+        "équivalent carbone"
+    ],
     "type": "library",
     "license": "MIT",
     "minimum-stability": "stable",
-    "version": "1.3.6",
     "authors": [
         {
             "name": "Jordan.B",
@@ -14,9 +22,11 @@
     ],
     "require": {
         "php": "^8.3",
-        "monolog/monolog": "^3.7",
         "guzzlehttp/guzzle": "^7.9",
-        "guzzlehttp/psr7": "^2.7"
+        "guzzlehttp/psr7": "^2.7",
+        "psr/http-client": "^1.0",
+        "psr/http-factory": "^1.0",
+        "psr/log": "^3.0"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.64",
