@@ -2,7 +2,8 @@
 
 namespace Jokod\Impactco2Php\Tests\Unit;
 
-use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Psr7\HttpFactory;
 use Jokod\Impactco2Php\ApiResponse;
 use Jokod\Impactco2Php\Client;
 use Jokod\Impactco2Php\Endpoints\Endpoint;
@@ -10,9 +11,13 @@ use Jokod\Impactco2Php\Enum\LanguagesEnum;
 use Jokod\Impactco2Php\Exceptions\Exception;
 use Jokod\Impactco2Php\Exceptions\InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 class ClientTest extends TestCase
 {
@@ -33,8 +38,8 @@ class ClientTest extends TestCase
         $client = new Client($config);
         $this->assertSame('test_api_key', $client->getApiKey());
         $this->assertSame('en', $client->getLanguage());
-        $this->assertInstanceOf(\GuzzleHttp\Client::class, $client->getHttpClient());
-        $this->assertInstanceOf(\Monolog\Logger::class, $client->getLogger());
+        $this->assertInstanceOf(ClientInterface::class, $client->getHttpClient());
+        $this->assertInstanceOf(NullLogger::class, $client->getLogger());
     }
 
     public function testSetAndGetApiKey(): void
@@ -139,14 +144,14 @@ class ClientTest extends TestCase
         );
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn('not-json');
+        $responseBody->method('__toString')->willReturn('not-json');
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getStatusCode')->willReturn(200);
         $response->method('getBody')->willReturn($responseBody);
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willReturn($response);
+        $httpClient->method('sendRequest')->willReturn($response);
 
         $client = new Client();
         $client->setHttpClient($httpClient);
@@ -166,7 +171,7 @@ class ClientTest extends TestCase
         $endpoint->method('transformResponse')->willReturn(new ApiResponse([], null));
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(json_encode(['data' => []]));
+        $responseBody->method('__toString')->willReturn(json_encode(['data' => []]));
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getStatusCode')->willReturn(200);
@@ -174,12 +179,11 @@ class ClientTest extends TestCase
 
         $httpClient = $this->createMock(ClientInterface::class);
         $httpClient->expects($this->once())
-            ->method('request')
-            ->with(
-                'GET',
-                Client::API_BASE_PATH . 'transport?km=100&language=es',
-                $this->anything()
-            )
+            ->method('sendRequest')
+            ->with($this->callback(static function (RequestInterface $request): bool {
+                return $request->getMethod() === 'GET'
+                    && (string) $request->getUri() === Client::API_BASE_PATH . 'transport?km=100&language=es';
+            }))
             ->willReturn($response);
 
         $client = new Client(['language' => 'es']);
@@ -208,7 +212,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willThrowException(new \RuntimeException('Connection refused'));
+        $httpClient->method('sendRequest')->willThrowException(new \RuntimeException('Connection refused'));
 
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
@@ -228,17 +232,76 @@ class ClientTest extends TestCase
         $client->execute($endpoint);
     }
 
-    public function testDefaultHttpClientUsesConfiguredBasePath(): void
+    public function testDefaultHttpClientIsGuzzleWithTimeouts(): void
     {
         $client = new Client();
         $httpClient = $client->getHttpClient();
-        $this->assertInstanceOf(\GuzzleHttp\Client::class, $httpClient);
+
+        $this->assertInstanceOf(GuzzleClient::class, $httpClient);
+        $this->assertInstanceOf(ClientInterface::class, $httpClient);
+        $this->assertSame($httpClient, $client->getHttpClient());
 
         $config = $httpClient->getConfig();
-        $this->assertSame(Client::API_BASE_PATH, (string) $config['base_uri']);
-        $this->assertFalse($config['http_errors']);
         $this->assertSame(30, $config['timeout']);
         $this->assertSame(10, $config['connect_timeout']);
+    }
+
+    public function testDefaultRequestFactoryIsGuzzlePsr7(): void
+    {
+        $client = new Client();
+        $this->assertInstanceOf(HttpFactory::class, $client->getRequestFactory());
+        $this->assertSame($client->getRequestFactory(), $client->getRequestFactory());
+    }
+
+    public function testHttpClientAndRequestFactoryFromConfig(): void
+    {
+        $httpClient = $this->createStub(ClientInterface::class);
+        $requestFactory = $this->createStub(RequestFactoryInterface::class);
+
+        $client = new Client(['http_client' => $httpClient, 'request_factory' => $requestFactory]);
+
+        $this->assertSame($httpClient, $client->getHttpClient());
+        $this->assertSame($requestFactory, $client->getRequestFactory());
+        $this->assertNull($client->getConfig('http_client'));
+        $this->assertNull($client->getConfig('request_factory'));
+    }
+
+    public function testSetAndGetRequestFactory(): void
+    {
+        $requestFactory = $this->createStub(RequestFactoryInterface::class);
+        $client = new Client();
+        $client->setRequestFactory($requestFactory);
+        $this->assertSame($requestFactory, $client->getRequestFactory());
+    }
+
+    public function testExecuteSendsPsr7RequestWithHeaders(): void
+    {
+        $endpoint = $this->createStub(Endpoint::class);
+        $endpoint->method('getPath')->willReturn('transport?km=100');
+        $endpoint->method('transformResponse')->willReturn(new ApiResponse([], null));
+
+        $responseBody = $this->createStub(StreamInterface::class);
+        $responseBody->method('__toString')->willReturn(json_encode(['data' => []]));
+
+        $response = $this->createStub(ResponseInterface::class);
+        $response->method('getStatusCode')->willReturn(200);
+        $response->method('getBody')->willReturn($responseBody);
+
+        $httpClient = $this->createMock(ClientInterface::class);
+        $httpClient->expects($this->once())
+            ->method('sendRequest')
+            ->with($this->callback(static function (RequestInterface $request): bool {
+                return $request->getMethod() === 'GET'
+                    && $request->getHeaderLine('Accept') === 'application/json'
+                    && $request->getHeaderLine('Authorization') === 'Bearer secret-key'
+                    && $request->getHeaderLine('X-Custom') === 'value';
+            }))
+            ->willReturn($response);
+
+        $client = new Client(['api_key' => 'secret-key', 'http_client' => $httpClient]);
+
+        /** @var Endpoint $endpoint */
+        $client->execute($endpoint, ['headers' => ['X-Custom' => 'value']]);
     }
 
     public function testApiConstants(): void
@@ -253,7 +316,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willThrowException(new \RuntimeException('Connection refused'));
+        $httpClient->method('sendRequest')->willThrowException(new \RuntimeException('Connection refused'));
 
         $client = new Client();
         /** @var ClientInterface $httpClient */
@@ -271,7 +334,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willThrowException(new \RuntimeException('Connection refused'));
+        $httpClient->method('sendRequest')->willThrowException(new \RuntimeException('Connection refused'));
 
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
@@ -339,14 +402,14 @@ class ClientTest extends TestCase
         );
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(json_encode(['data' => 'test']));
+        $responseBody->method('__toString')->willReturn(json_encode(['data' => 'test']));
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getStatusCode')->willReturn(200);
         $response->method('getBody')->willReturn($responseBody);
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willReturn($response);
+        $httpClient->method('sendRequest')->willReturn($response);
 
         $client = new Client();
         /** @var ClientInterface $httpClient */
@@ -365,14 +428,14 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(json_encode(['issues' => 'Unknown error']));
+        $responseBody->method('__toString')->willReturn(json_encode(['issues' => 'Unknown error']));
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getStatusCode')->willReturn(500);
         $response->method('getBody')->willReturn($responseBody);
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willReturn($response);
+        $httpClient->method('sendRequest')->willReturn($response);
 
         $client = new Client();
         /** @var ClientInterface $httpClient */
@@ -390,7 +453,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(\json_encode([
+        $responseBody->method('__toString')->willReturn(\json_encode([
             'issues' => [
                 ['path' => 'km', 'message' => 'Required'],
             ],
@@ -401,7 +464,7 @@ class ClientTest extends TestCase
         $response->method('getBody')->willReturn($responseBody);
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willReturn($response);
+        $httpClient->method('sendRequest')->willReturn($response);
 
         $client = new Client();
         /** @var ClientInterface $httpClient */
@@ -419,14 +482,14 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(\json_encode(['test' => 'test']));
+        $responseBody->method('__toString')->willReturn(\json_encode(['test' => 'test']));
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getBody')->willReturn($responseBody);
         $response->method('getStatusCode')->willReturn(500);
 
         $httpClient = $this->createStub(ClientInterface::class);
-        $httpClient->method('request')->willReturn($response);
+        $httpClient->method('sendRequest')->willReturn($response);
 
         $client = new Client();
         /** @var ClientInterface $httpClient */
@@ -444,7 +507,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn('<!DOCTYPE html><html><title>App faced an error</title></html>');
+        $responseBody->method('__toString')->willReturn('<!DOCTYPE html><html><title>App faced an error</title></html>');
 
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getBody')->willReturn($responseBody);
@@ -452,7 +515,7 @@ class ClientTest extends TestCase
 
         $httpClient = $this->createMock(ClientInterface::class);
         $httpClient->expects($this->exactly(3))
-            ->method('request')
+            ->method('sendRequest')
             ->willReturn($response);
 
         $client = new Client();
@@ -470,7 +533,7 @@ class ClientTest extends TestCase
         $endpoint->method('getPath')->willReturn('test_path');
 
         $responseBody = $this->createStub(StreamInterface::class);
-        $responseBody->method('getContents')->willReturn(\json_encode([
+        $responseBody->method('__toString')->willReturn(\json_encode([
             'source' => 'scalingo',
             'error'  => 'application has not been able to handle the request',
         ]));
@@ -481,7 +544,7 @@ class ClientTest extends TestCase
 
         $httpClient = $this->createMock(ClientInterface::class);
         $httpClient->expects($this->exactly(3))
-            ->method('request')
+            ->method('sendRequest')
             ->willReturn($response);
 
         $client = new Client();
@@ -502,7 +565,7 @@ class ClientTest extends TestCase
         );
 
         $errorBody = $this->createStub(StreamInterface::class);
-        $errorBody->method('getContents')->willReturn(\json_encode([
+        $errorBody->method('__toString')->willReturn(\json_encode([
             'source' => 'scalingo',
             'error'  => 'application has not been able to handle the request',
         ]));
@@ -512,7 +575,7 @@ class ClientTest extends TestCase
         $errorResponse->method('getBody')->willReturn($errorBody);
 
         $successBody = $this->createStub(StreamInterface::class);
-        $successBody->method('getContents')->willReturn(\json_encode(['data' => ['ok']]));
+        $successBody->method('__toString')->willReturn(\json_encode(['data' => ['ok']]));
 
         $successResponse = $this->createStub(ResponseInterface::class);
         $successResponse->method('getStatusCode')->willReturn(200);
@@ -520,7 +583,7 @@ class ClientTest extends TestCase
 
         $httpClient = $this->createMock(ClientInterface::class);
         $httpClient->expects($this->exactly(2))
-            ->method('request')
+            ->method('sendRequest')
             ->willReturnOnConsecutiveCalls($errorResponse, $successResponse);
 
         $client = new Client();

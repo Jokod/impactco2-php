@@ -22,6 +22,7 @@ Retrouvez le projet ainsi que la documentation officielle de l'API ImpactCO2 sur
   - [Détail d'une thématique](#5-détail-dune-thématique)
   - [Alimentation](#6-alimentation)
 - [Gestion des erreurs](#-gestion-des-erreurs)
+- [Migration de 1.x vers 2.0](#-migration-de-1x-vers-20)
 - [Tests](#-tests)
 - [Contribuer](#-contribuer)
 - [Licence](#-licence)
@@ -39,6 +40,8 @@ Installez la librairie via Composer :
 ```bash
 composer require jokod/impactco2-php
 ```
+
+La librairie installe **Guzzle** et l'utilise par défaut (timeout 30 s, connexion 10 s). Elle ne dépend d'aucun framework : le client HTTP reste remplaçable par n'importe quelle implémentation **PSR-18** (et **PSR-17** pour les requêtes) via les options `http_client` et `request_factory` (voir ci-dessous).
 
 ## 🚀 Démarrage rapide
 
@@ -88,7 +91,20 @@ $client = new Client([
 |--------|------|--------|-------------|
 | `api_key` | `string\|null` | `null` | Clé API (si requis par l'API) |
 | `language` | `string` | `'fr'` | Langue des résultats. Valeurs : `fr`, `en`, `es` (minuscules) ou constantes `LanguagesEnum::FR`, `LanguagesEnum::EN`, `LanguagesEnum::ES`. |
-| `logger` | `LoggerInterface\|null` | Logger par défaut | Logger personnalisé PSR-3 |
+| `logger` | `LoggerInterface\|null` | `NullLogger` | Logger PSR-3 qui reçoit les avertissements (tentatives) et erreurs de la librairie. Aucun log par défaut |
+| `http_client` | `Psr\Http\Client\ClientInterface\|null` | Client Guzzle (timeout 30 s, connexion 10 s) | Client HTTP PSR-18. Les timeouts et le proxy d'un client personnalisé se configurent sur ce client |
+| `request_factory` | `Psr\Http\Message\RequestFactoryInterface\|null` | `GuzzleHttp\Psr7\HttpFactory` | Factory PSR-17 pour construire les requêtes |
+
+Exemple avec un client et un logger fournis :
+
+```php
+$client = new Client([
+    'http_client' => $psr18Client,  // n'importe quel Psr\Http\Client\ClientInterface
+    'logger'      => $psr3Logger,   // n'importe quel Psr\Log\LoggerInterface
+]);
+```
+
+> `execute($endpoint, $options)` accepte uniquement `['headers' => [...]]` comme options de requête.
 
 **Format des réponses :** `execute()` retourne toujours une `ApiResponse` avec :
 - `getData()` : les données (objets de la librairie selon l'endpoint : `Thematic[]`, `Transport[]`, `ECV`, ou tableau brut pour Alimentation, Chauffage, Fruits et légumes)
@@ -123,10 +139,10 @@ $result = $client->execute($endpoint);
 
 ```php
 $endpoint = new TransportEndpoint(
-    distance: 100,                          // Distance en km
+    distance: 100,                          // Distance en km (≥ 0)
     transports: [TransportsEnum::CAR],      // Liste des transports (optionnel)
     displayAll: false,                      // Afficher tous les transports pertinents
-    occupencyRate: 2,                       // Taux d'occupation du véhicule (1 à 11)
+    occupencyRate: 2,                       // Taux de remplissage moyen du véhicule (nombre de 1 à 11, ex. 1.5)
     includeConstruction: 1,                 // Inclure les émissions de construction (0 ou 1)
     ignoreRadiativeForcing: 0               // Ignorer le forçage radiatif avion (0 ou 1)
 );
@@ -184,7 +200,7 @@ use Jokod\Impactco2Php\Enum\HeaterEnum;
 
 // Comparer différents types de chauffage pour 80 m²
 $endpoint = new HeaterEndpoint(
-    surface: 80,                            // Surface en m² (optionnel, défaut: 63)
+    surface: 80,                            // Surface en m², > 0 (optionnel, défaut: 63)
     types: [
         HeaterEnum::GAS_HEATING,
         HeaterEnum::ELECTRIC_HEATING,
@@ -206,6 +222,8 @@ HeaterEnum::HEAT_PUMP_HEATING        // Pompe à chaleur
 HeaterEnum::PELLET_STOVE_HEATING     // Poêle à granulés
 HeaterEnum::WOOD_STOVE_HEATING       // Poêle à bois
 HeaterEnum::DISTRICT_HEATING         // Réseau de chaleur
+HeaterEnum::PELLET_BOILER_HEATING    // Chaudière à granulés
+HeaterEnum::WOOD_BOILER_HEATING      // Chaudière à bûches
 ```
 
 ### 3. Fruits et légumes
@@ -290,6 +308,7 @@ ThematicEnum::FURNITURE                  // Meubles
 ThematicEnum::HEATING                    // Chauffage
 ThematicEnum::FRUITS_AND_VEGETABLES      // Fruits et légumes
 ThematicEnum::DIGITAL_USAGE              // Usages numériques
+ThematicEnum::DELIVERY                   // Livraison
 ThematicEnum::CASE_STUDIES               // Études de cas
 ```
 
@@ -333,9 +352,9 @@ use Jokod\Impactco2Php\Enum\TransportsEnum;
 use Jokod\Impactco2Php\Exceptions\InvalidArgumentException;
 use Jokod\Impactco2Php\Exceptions\Exception as Impactco2Exception;
 
-// Validation des paramètres (ex. distance négative)
+// Validation des paramètres (ex. identifiant de transport inconnu)
 try {
-    $endpoint = new TransportEndpoint(-100);
+    $endpoint = new TransportEndpoint(100, [0]);
 } catch (InvalidArgumentException $e) {
     echo "Paramètre invalide : " . $e->getMessage();
     return;
@@ -350,10 +369,26 @@ try {
 }
 ```
 
+En cas d'erreur réseau ou de réponse HTTP 502, 503 ou 504, le client réessaie automatiquement jusqu'à 3 fois (courte pause entre chaque tentative) avant de lever l'exception. Chaque tentative est signalée au logger PSR-3 s'il est configuré.
+
 **Types d'exceptions :**
 
 - `InvalidArgumentException` : Paramètres invalides (distance négative, enum inconnu, etc.)
 - `Jokod\Impactco2Php\Exceptions\Exception` : Erreurs de communication avec l'API (à ne pas confondre avec `\Exception` native PHP ; utiliser un alias comme `Impactco2Exception` pour plus de clarté)
+
+## 🔄 Migration de 1.x vers 2.0
+
+La version 2.0 repose sur les interfaces PSR (client HTTP PSR-18, requêtes PSR-17, logger PSR-3). Guzzle reste le client par défaut : **si vous utilisiez `new Client()` sans option, rien à changer**, sauf les logs. Sinon :
+
+| Avant (1.x) | Maintenant (2.0) |
+|-------------|------------------|
+| Logs sur `stderr` par défaut (Monolog) | Aucun log par défaut. Passez votre logger : `new Client(['logger' => $psr3Logger])` |
+| `execute($endpoint, ['timeout' => 5])` (options Guzzle) | Seul `['headers' => [...]]` est pris en compte. Réglez le timeout sur le client : `new Client(['http_client' => new \GuzzleHttp\Client(['timeout' => 5])])` |
+| `setHttpClient(GuzzleHttp\ClientInterface)` | `setHttpClient(Psr\Http\Client\ClientInterface)` (un `GuzzleHttp\Client` convient) |
+| Sous-classe qui surcharge `createDefaultHttpClient()` ou `createDefaultLogger()` sans type de retour | Déclarez les types de retour `Psr\Http\Client\ClientInterface` et `Psr\Log\LoggerInterface` |
+| `monolog/monolog` installé avec la librairie | Plus installé : ajoutez-le à votre projet si vous en avez besoin |
+
+Autres changements : les chauffages `8` et `9` et la thématique `12` sont disponibles, `occupencyRate` accepte un nombre décimal, et une surface `0` ou une distance négative est refusée par la librairie. Détails dans le [CHANGELOG](./CHANGELOG.md).
 
 ## 🧪 Tests
 
@@ -364,12 +399,12 @@ Exécutez les tests unitaires avec PHPUnit :
 composer install
 
 # Lancer tous les tests
-composer test
+make test
 # ou
 ./vendor/bin/phpunit
 
-# Avec couverture de code
-composer test-coverage
+# Avec couverture de code (rapport HTML dans var/coverage)
+make test-coverage
 ```
 
 ## 🛠️ Contribuer
@@ -398,6 +433,9 @@ make fix
 
 # Lancer les tests
 make test
+
+# Vérifier l'alignement avec l'API Impact CO₂ (OpenAPI + API live)
+make verify-api
 ```
 
 ## 📄 Licence

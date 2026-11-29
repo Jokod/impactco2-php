@@ -2,6 +2,28 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [2.0.0] - 2026-11-29
+
+### Modifié (rupture de compatibilité)
+
+- **HTTP** : le client HTTP est désormais typé **PSR-18** (`Psr\Http\Client\ClientInterface`) et les requêtes sont construites via **PSR-17**, au lieu des types Guzzle. Le client par défaut reste Guzzle (timeout 30 s, connexion 10 s) ; il peut être remplacé via les options `http_client` / `request_factory`. `setHttpClient()` / `getHttpClient()` utilisent le type PSR-18 ; nouveaux `setRequestFactory()` / `getRequestFactory()`.
+- **Options de requête** : `execute($endpoint, $options)` ne supporte plus que `headers` (PSR-18 n'a pas d'options Guzzle). Timeouts et proxy d'un client personnalisé se règlent sur ce client (le client par défaut garde 30 s / 10 s).
+- **Logs** : `monolog/monolog` n'est plus une dépendance ; le logger par défaut est un `Psr\Log\NullLogger` (plus d'écriture sur `stderr`). Passez votre logger PSR-3 via l'option `logger`.
+- **Sous-classes** : `createDefaultHttpClient()` retourne `Psr\Http\Client\ClientInterface` et `createDefaultLogger()` retourne `Psr\Log\LoggerInterface` (types de retour désormais déclarés).
+- **composer.json** : champ `version` retiré (Packagist lit la version dans les tags git).
+- **Dépendances** : `require` = `guzzlehttp/guzzle` et `guzzlehttp/psr7` (client par défaut), `psr/log`, `psr/http-client`, `psr/http-factory` ; `monolog/monolog` est retiré.
+
+### Corrigé
+
+- **HeaterEnum** : réajout des IDs `8` (`PELLET_BOILER_HEATING`) et `9` (`WOOD_BOILER_HEATING`) : l'API live `/chauffage` les accepte, seule l'OpenAPI est en retard. La lib reflète le comportement réel de l'API.
+- **TransportEndpoint** : `occupencyRate` accepte un nombre (`int|float`), comme l'OpenAPI (`type: number`).
+- **ThematicEnum** : ajout de la thématique `12` (`DELIVERY`, slug `livraison`) : acceptée par `/thematiques/ecv/{id}` en live, absente de l'OpenAPI et de `/thematiques`.
+- **TransportEndpoint** : `km = 0` est accepté (l'API renvoie 0 pour chaque transport) ; seul un `km` négatif est rejeté, car l'API renvoie alors des valeurs négatives que l'entité `Transport` refuse.
+- **HeaterEndpoint** : une surface `0` est rejetée (l'API renvoie HTTP 400 pour `m2` ≤ 0).
+- **Script** `verify_api_parity.py` : pour le chauffage et les thématiques, il tient aussi compte des IDs que l'API accepte réellement mais que sa documentation OpenAPI ne liste pas encore.
+
+[2.0.0]: https://github.com/jokod/impactco2-php/compare/1.3.6...2.0.0
+
 ## [1.3.6] - 2026-09-05
 
 ### Corrigé

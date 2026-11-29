@@ -14,12 +14,12 @@ class HeaterEndpoint extends Endpoint
     /**
      * HeaterEnpoint constructor.
      *
-     * @param int|null $surface Number of square meters on which to calculate emissions. If not specified, use the average size of an apartment in France: 63m2
+     * @param int|null $surface Number of square meters (> 0) on which to calculate emissions. If not specified, use the average size of an apartment in France: 63m2
      * @param int[]|null $types List of the type of heating
      */
     public function __construct(?int $surface = null, ?array $types = null)
     {
-        if (!is_null($surface) && $surface < 0) {
+        if (!is_null($surface) && $surface <= 0) {
             throw new InvalidArgumentException('Surface must be a positive integer');
         }
 
