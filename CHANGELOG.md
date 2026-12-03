@@ -2,6 +2,12 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [Non publié]
+
+### Corrigé
+
+- **Script** `verify_api_parity.py` : le sondage des thématiques réessaie (3 tentatives, timeout 45 s) et distingue « ID inconnu » (HTTP 400/404) d'une panne réseau. Si le sondage échoue, l'écart devient un avertissement (`enum_values_unverified`) au lieu d'une erreur, pour ne plus ouvrir de fausse issue de dérive.
+
 ## [2.0.0] - 2026-11-29
 
 ### Modifié (rupture de compatibilité)

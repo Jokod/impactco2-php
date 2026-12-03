@@ -53,16 +53,31 @@ def fetch_json_retry(url: str, timeout: int = 45, attempts: int = 3, delay: floa
     raise last_exc
 
 
-def probe_thematic_ids(max_id: int = 20) -> set[int]:
-    """IDs accepted live by /thematiques/ecv/{id} (the OpenAPI and /thematiques may omit some)."""
+def probe_thematic_ids(max_id: int = 20, attempts: int = 3, timeout: int = 45) -> set[int]:
+    """IDs accepted live by /thematiques/ecv/{id} (the OpenAPI and /thematiques may omit some).
+
+    HTTP 400/404 means "unknown ID" and is final. Any other failure (timeout, 5xx) is retried
+    and, if it persists, raised so the caller does not mistake an outage for a missing ID.
+    """
     found: set[int] = set()
     for thematic_id in range(1, max_id + 1):
-        try:
-            payload = fetch_json(f"{API_BASE}/thematiques/ecv/{thematic_id}")
-        except urllib.error.HTTPError:
-            continue
-        if isinstance(payload, dict) and payload.get("data"):
-            found.add(thematic_id)
+        url = f"{API_BASE}/thematiques/ecv/{thematic_id}"
+        for attempt in range(1, attempts + 1):
+            try:
+                payload = fetch_json(url, timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 404):
+                    break
+                if attempt == attempts:
+                    raise
+            except Exception:  # noqa: BLE001
+                if attempt == attempts:
+                    raise
+            else:
+                if isinstance(payload, dict) and payload.get("data"):
+                    found.add(thematic_id)
+                break
+            time.sleep(2.0 * attempt)
     return found
 
 
@@ -650,12 +665,14 @@ def main() -> int:
             )
         if extra:
             had_gap = True
-            # Always error: OpenAPI is the source of truth (numeric extras used to be warns
-            # and were masked further by GitHub enrichment of chauffage IDs).
+            # Error: the lib must not expose values the API does not accept. Exception: when
+            # the live thematic probe failed, the extras cannot be checked, so it is only a
+            # warning (a network hiccup must not open a false drift issue).
+            unverified = thematic_live is None and "thematique" in openapi_path and param_name == "id"
             issues.append(
                 issue(
-                    "error",
-                    "enum_values_extra",
+                    "warn" if unverified else "error",
+                    "enum_values_unverified" if unverified else "enum_values_extra",
                     f"{enum_file} vs {openapi_path}?{param_name}: valeurs lib absentes de l'OpenAPI: "
                     f"{_sort_values(extra)}",
                 )
