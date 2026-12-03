@@ -436,6 +436,9 @@ make test
 
 # Vérifier l'alignement avec l'API Impact CO₂ (OpenAPI + API live)
 make verify-api
+
+# Tests hors-ligne du script de vérification
+make test-script
 ```
 
 ## 📄 Licence

@@ -7,15 +7,28 @@ Discovery is dynamic from:
 - src/Enum/*.php (const values)
 - src/Entity/*.php (keys read in fromArray)
 
-The OpenAPI lags behind the live API for a few IDs, so for /chauffage?chauffages and
-/thematiques/ecv/{id} the IDs accepted live (GitHub / probes) are merged in: the library
-must mirror the real API.
+The live API is the authority. The OpenAPI lags behind it for a few IDs, so for
+/chauffage?chauffages and /thematiques/ecv/{id} the IDs accepted live (probed, with
+retries) are merged into the OpenAPI values: the library must mirror the real API.
+GitHub (`chauffage.ts` on develop) is only a secondary cross-check, reported as a note:
+develop can be ahead of production, so it never drives an error.
+
+A few validation boundaries (m2, month, occupencyRate, 0|1 flags...) are probed live and
+compared with what the library enforces (VALIDATION_PROBES).
+
+Politeness: requests are sequential and spaced by --delay (0.5 s by default, ~55 requests, ~35 s
+per run); 429/503 answers honour Retry-After. IMPACTCO2_API_KEY, when set, is sent as a Bearer token
+to the Impact CO₂ API only (never to GitHub).
+
+Exit codes: 0 aligned, 1 drift detected, 2 technical failure (API unreachable, time
+budget exhausted). A global time budget (--budget) keeps the run under the CI timeout.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -23,7 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 API_BASE = "https://impactco2.fr/api/v1"
 OPENAPI_URL = f"{API_BASE}/doc"
@@ -31,61 +44,232 @@ GITHUB_CHAUFFAGE = (
     "https://raw.githubusercontent.com/incubateur-ademe/impactco2/develop/"
     "src/data/categories/chauffage.ts"
 )
+USER_AGENT = "impactco2-php-verify/1.0 (+https://github.com/Jokod/impactco2-php)"
+
+# Probed IDs go up to max(known IDs) + PROBE_MARGIN so a new ID is still discovered.
+PROBE_MARGIN = 3
+# Be gentle with the public API (anonymous access can be cut): minimum pause between requests.
+DEFAULT_MIN_INTERVAL = 0.5
+# Longest Retry-After we are willing to wait for (seconds).
+MAX_RETRY_AFTER = 60
+# Default global time budget (seconds); the CI job timeout is 10 minutes.
+DEFAULT_BUDGET_SECONDS = 480
+
+# (label, path, query params, accepted by the live API?) — mirrors what the lib enforces.
+# km is deliberately absent: the API accepts negative values but the lib rejects them.
+VALIDATION_PROBES: list[tuple[str, str, dict[str, Any], bool]] = [
+    ("chauffage m2=1", "/chauffage", {"m2": 1}, True),
+    ("chauffage m2=0", "/chauffage", {"m2": 0}, False),
+    ("chauffage m2=-5", "/chauffage", {"m2": -5}, False),
+    ("fruitsetlegumes month=1", "/fruitsetlegumes", {"month": 1}, True),
+    ("fruitsetlegumes month=12", "/fruitsetlegumes", {"month": 12}, True),
+    ("fruitsetlegumes month=0", "/fruitsetlegumes", {"month": 0}, False),
+    ("fruitsetlegumes month=13", "/fruitsetlegumes", {"month": 13}, False),
+    ("transport occupencyRate=1", "/transport", {"km": 100, "occupencyRate": 1}, True),
+    ("transport occupencyRate=1.5", "/transport", {"km": 100, "occupencyRate": 1.5}, True),
+    ("transport occupencyRate=11", "/transport", {"km": 100, "occupencyRate": 11}, True),
+    ("transport occupencyRate=0.5", "/transport", {"km": 100, "occupencyRate": 0.5}, False),
+    ("transport occupencyRate=12", "/transport", {"km": 100, "occupencyRate": 12}, False),
+    ("transport includeConstruction=1", "/transport", {"km": 100, "includeConstruction": 1}, True),
+    ("transport includeConstruction=2", "/transport", {"km": 100, "includeConstruction": 2}, False),
+    ("transport ignoreRadiativeForcing=2", "/transport", {"km": 100, "ignoreRadiativeForcing": 2}, False),
+    ("thematiques/ecv detail=1", "/thematiques/ecv/1", {"detail": 1}, True),
+    ("thematiques/ecv detail=2", "/thematiques/ecv/1", {"detail": 2}, False),
+    ("alimentation category=group", "/alimentation", {"category": "group"}, True),
+    ("alimentation category=0", "/alimentation", {"category": 0}, False),
+]
+
+
+# --------------------------------------------------------------------------- HTTP
+
+class BudgetExhausted(Exception):
+    """The global time budget is spent: stop calling the API, do not retry."""
+
+
+_deadline: float | None = None
+_min_interval: float = 0.0
+_last_request: float | None = None
+
+
+def set_min_interval(seconds: float) -> None:
+    global _min_interval, _last_request
+    _min_interval = max(0.0, seconds)
+    _last_request = None
+
+
+def throttle() -> None:
+    """Space consecutive requests by at least _min_interval seconds."""
+    global _last_request
+    if _last_request is not None and _min_interval > 0:
+        wait = _min_interval - (time.monotonic() - _last_request)
+        if wait > 0:
+            time.sleep(bounded(wait))
+    _last_request = time.monotonic()
+
+
+def set_budget(seconds: float | None) -> None:
+    global _deadline
+    _deadline = None if seconds is None else time.monotonic() + seconds
+
+
+def bounded(seconds: float) -> float:
+    """Clamp a timeout/sleep to the remaining budget; raise once it is spent."""
+    if _deadline is None:
+        return seconds
+    remaining = _deadline - time.monotonic()
+    if remaining <= 1:
+        raise BudgetExhausted("budget de temps global épuisé")
+    return min(seconds, remaining)
+
+
+def is_final_http_error(exc: BaseException) -> bool:
+    """4xx (except 429) is a definitive answer: retrying cannot change it."""
+    return isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500 and exc.code != 429
+
+
+def retry_after(exc: BaseException) -> float | None:
+    """Seconds requested by a Retry-After header (numeric form only), capped."""
+    headers = getattr(exc, "headers", None)
+    value = headers.get("Retry-After") if headers is not None else None
+    if value is None or not str(value).strip().isdigit():
+        return None
+    return min(float(value), MAX_RETRY_AFTER)
+
+
+def with_retries(call: Callable[[], Any], attempts: int = 3, delay: float = 2.0) -> Any:
+    """Run call(), retrying transient failures (network, timeout, 5xx, 429)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return call()
+        except BudgetExhausted:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if is_final_http_error(exc) or attempt == attempts:
+                raise
+            pause = retry_after(exc)
+        time.sleep(bounded(pause if pause is not None else delay * attempt))
+    raise AssertionError("unreachable")
+
+
+def _open(url: str, accept: str | None, timeout: float):
+    headers = {"User-Agent": USER_AGENT}
+    if accept:
+        headers["Accept"] = accept
+    api_key = os.environ.get("IMPACTCO2_API_KEY", "").strip()
+    if api_key and url.startswith(API_BASE):
+        headers["Authorization"] = f"Bearer {api_key}"
+    throttle()
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=bounded(timeout))
 
 
 def fetch_json(url: str, timeout: int = 30) -> Any:
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "impactco2-php-verify/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open(url, "application/json", timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def fetch_json_retry(url: str, timeout: int = 45, attempts: int = 3, delay: float = 2.0) -> Any:
-    """Fetch JSON with retries for transient network/timeouts."""
-    last_exc: Exception | None = None
-    for attempt in range(1, attempts + 1):
-        try:
-            return fetch_json(url, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            if attempt < attempts:
-                time.sleep(delay * attempt)
-    assert last_exc is not None
-    raise last_exc
-
-
-def probe_thematic_ids(max_id: int = 20, attempts: int = 3, timeout: int = 45) -> set[int]:
-    """IDs accepted live by /thematiques/ecv/{id} (the OpenAPI and /thematiques may omit some).
-
-    HTTP 400/404 means "unknown ID" and is final. Any other failure (timeout, 5xx) is retried
-    and, if it persists, raised so the caller does not mistake an outage for a missing ID.
-    """
-    found: set[int] = set()
-    for thematic_id in range(1, max_id + 1):
-        url = f"{API_BASE}/thematiques/ecv/{thematic_id}"
-        for attempt in range(1, attempts + 1):
-            try:
-                payload = fetch_json(url, timeout=timeout)
-            except urllib.error.HTTPError as exc:
-                if exc.code in (400, 404):
-                    break
-                if attempt == attempts:
-                    raise
-            except Exception:  # noqa: BLE001
-                if attempt == attempts:
-                    raise
-            else:
-                if isinstance(payload, dict) and payload.get("data"):
-                    found.add(thematic_id)
-                break
-            time.sleep(2.0 * attempt)
-    return found
+    return with_retries(lambda: fetch_json(url, timeout=timeout), attempts, delay)
 
 
 def fetch_text(url: str, timeout: int = 30) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "impactco2-php-verify/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open(url, None, timeout) as resp:
         return resp.read().decode("utf-8")
 
+
+def fetch_status(url: str, timeout: int = 30) -> int:
+    """HTTP status of a GET; 4xx are returned, other failures raise."""
+    try:
+        with _open(url, "application/json", timeout) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        if is_final_http_error(exc):
+            return exc.code
+        raise
+
+
+# ------------------------------------------------------------------ live ID probes
+
+def payload_has_data(payload: Any) -> bool:
+    return isinstance(payload, dict) and bool(payload.get("data"))
+
+
+def probe_live_ids(
+    url_for: Callable[[int], str],
+    max_id: int,
+    attempts: int = 3,
+    timeout: int = 45,
+) -> set[int]:
+    """IDs 1..max_id the live API answers with data for.
+
+    HTTP 4xx means "unknown ID" and is final. Any other failure (timeout, 5xx) is retried
+    and, if it persists, raised so the caller does not mistake an outage for a missing ID.
+    """
+    found: set[int] = set()
+    for probe_id in range(1, max_id + 1):
+        try:
+            payload = fetch_json_retry(url_for(probe_id), timeout=timeout, attempts=attempts)
+        except urllib.error.HTTPError as exc:
+            if is_final_http_error(exc):
+                continue
+            raise
+        if payload_has_data(payload):
+            found.add(probe_id)
+    return found
+
+
+def probe_thematic_ids(max_id: int) -> set[int]:
+    """IDs accepted live by /thematiques/ecv/{id} (OpenAPI and /thematiques may omit some)."""
+    return probe_live_ids(lambda i: f"{API_BASE}/thematiques/ecv/{i}", max_id)
+
+
+def probe_heater_ids(max_id: int) -> set[int]:
+    """IDs accepted live by /chauffage?chauffages={id} (unknown IDs answer an empty data)."""
+    return probe_live_ids(lambda i: f"{API_BASE}/chauffage?chauffages={i}", max_id)
+
+
+LIVE_PROBES: dict[str, Callable[[int], set[int]]] = {
+    "heater": probe_heater_ids,
+    "thematic": probe_thematic_ids,
+}
+
+
+def live_kind(openapi_path: str, param_name: str) -> str | None:
+    """Which live-probed ID family an OpenAPI param belongs to, if any."""
+    if "chauffage" in openapi_path or param_name == "chauffages":
+        return "heater"
+    if "thematique" in openapi_path and param_name == "id":
+        return "thematic"
+    return None
+
+
+class LiveIds:
+    """Lazy, cached live probes. A failed or empty probe yields None and one warning."""
+
+    def __init__(self, issues: list[dict[str, str]]):
+        self.issues = issues
+        self.cache: dict[str, set[int] | None] = {}
+
+    def get(self, kind: str, known_ids: set[int]) -> set[int] | None:
+        if kind in self.cache:
+            return self.cache[kind]
+        max_id = max(known_ids, default=0) + PROBE_MARGIN
+        result: set[int] | None
+        try:
+            result = LIVE_PROBES[kind](max_id)
+        except Exception as exc:  # noqa: BLE001
+            self.issues.append(issue("warn", f"{kind}_probe_failed", f"Sondage live {kind} impossible: {exc}"))
+            result = None
+        else:
+            if not result:
+                self.issues.append(
+                    issue("warn", f"{kind}_probe_empty", f"Sondage live {kind}: aucun ID accepté (1..{max_id})")
+                )
+                result = None
+        self.cache[kind] = result
+        return result
+
+
+# --------------------------------------------------------------------------- misc
 
 def issue(level: str, code: str, message: str) -> dict[str, str]:
     return {"level": level, "code": code, "message": message}
@@ -154,11 +338,38 @@ def openapi_query_param_names(spec: dict[str, Any], openapi_path: str) -> set[st
     return {p["name"] for p in openapi_params(spec, openapi_path, "query") if p.get("name")}
 
 
+def php_balanced(text: str, open_index: int, opener: str, closer: str) -> str | None:
+    """Text between the bracket at open_index and its matching closer (None if unbalanced)."""
+    depth = 0
+    for index in range(open_index, len(text)):
+        char = text[index]
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1:index]
+    return None
+
+
+def php_method_body(text: str, name: str) -> str | None:
+    """Body of `function name(...) ... { ... }`, brace-matched (None if not found)."""
+    match = re.search(rf"function\s+{name}\s*\(", text)
+    if not match:
+        return None
+    start = text.find("{", match.end())
+    if start == -1:
+        return None
+    return php_balanced(text, start, "{", "}")
+
+
 def php_endpoint_query_keys(endpoint_src: Path) -> set[str]:
     text = endpoint_src.read_text(encoding="utf-8")
-    match = re.search(r"parent::__construct\((.*?)\);\s*\n\s*\}", text, flags=re.S)
-    block = match.group(1) if match else text
-    return set(re.findall(r"'([a-zA-Z_][a-zA-Z0-9_]*)'\s*=>", block))
+    call = text.find("parent::__construct(")
+    block = None
+    if call != -1:
+        block = php_balanced(text, call + len("parent::__construct"), "(", ")")
+    return set(re.findall(r"'([a-zA-Z_][a-zA-Z0-9_]*)'\s*=>", block if block is not None else text))
 
 
 def extract_id_list(description: str) -> dict[int, str]:
@@ -191,19 +402,6 @@ def parse_chauffage_ids_from_ts(source: str) -> dict[int, str]:
     return ids
 
 
-def probe_heater_ids(max_id: int = 20) -> dict[int, str]:
-    found: dict[int, str] = {}
-    for heater_id in range(1, max_id + 1):
-        try:
-            payload = fetch_json(f"{API_BASE}/chauffage?chauffages={heater_id}")
-        except urllib.error.HTTPError:
-            continue
-        data = payload.get("data") or []
-        if data:
-            found[heater_id] = data[0].get("slug") or data[0].get("name") or ""
-    return found
-
-
 def load_all_enums(enum_dir: Path) -> dict[str, dict[str, int | str]]:
     enums: dict[str, dict[str, int | str]] = {}
     for path in sorted(enum_dir.glob("*.php")):
@@ -217,10 +415,8 @@ def values_as_comparable(values: set[Any]) -> set[str]:
     return {str(v) for v in values}
 
 
-def jaccard(a: set[str], b: set[str]) -> float:
-    if not a and not b:
-        return 0.0
-    return len(a & b) / len(a | b)
+def int_values(values: set[Any]) -> set[int]:
+    return {int(v) for v in values if str(v).isdigit()}
 
 
 def name_affinity(enum_file: str, openapi_path: str, param_name: str) -> float:
@@ -328,12 +524,10 @@ def discover_entity_class(endpoint_src: Path) -> str | None:
 
 
 def entity_fromarray_keys(entity_src: Path) -> set[str]:
-    """Keys read from $data[...] in fromArray (including alternatives)."""
+    """Keys read from $data[...] in the fromArray method only (including alternatives)."""
     text = entity_src.read_text(encoding="utf-8")
-    # Limit to fromArray method body if possible
-    match = re.search(r"function\s+fromArray\s*\(.*?\)\s*:\s*self\s*\{(.*)\n\s*\}", text, flags=re.S)
-    body = match.group(1) if match else text
-    return set(re.findall(r"\$data\[\s*['\"]([^'\"]+)['\"]\s*\]", body))
+    body = php_method_body(text, "fromArray")
+    return set(re.findall(r"\$data\[\s*['\"]([^'\"]+)['\"]\s*\]", body if body is not None else text))
 
 
 def nested_entity_refs(entity_src: Path) -> dict[str, str]:
@@ -345,15 +539,6 @@ def nested_entity_refs(entity_src: Path) -> dict[str, str]:
         if name != "self":
             refs[name.lower()] = name
     return refs
-
-
-def transport_accepts_dynamic_ids(endpoint_src: Path) -> bool:
-    text = endpoint_src.read_text(encoding="utf-8")
-    uses_enum_whitelist = bool(
-        re.search(r"TransportsEnum::toArray\(\)|in_array\(\s*\$transport\s*,\s*TransportsEnum", text)
-    )
-    checks_positive_int = "transport <= 0" in text or "$transport <= 0" in text
-    return checks_positive_int and not uses_enum_whitelist
 
 
 def default_query_value(param: dict[str, Any]) -> Any | None:
@@ -466,29 +651,14 @@ def parse_slug_map(enum_path: Path, consts: dict[str, int | str]) -> dict[str, i
     return out
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path.cwd(), help="Project root (default: cwd)")
-    parser.add_argument("--json", action="store_true", help="Machine-readable JSON output")
-    args = parser.parse_args()
-    root: Path = args.root.resolve()
-    enum_dir = root / "src" / "Enum"
-    endpoints_dir = root / "src" / "Endpoints"
-    entity_dir = root / "src" / "Entity"
+# ------------------------------------------------------------------------- checks
 
-    if not enum_dir.is_dir() or not endpoints_dir.is_dir():
-        print(f"ERROR: expected src/Enum and src/Endpoints under {root}", file=sys.stderr)
-        return 2
-
-    issues: list[dict[str, str]] = []
-    notes: list[str] = []
-
-    try:
-        openapi = fetch_json_retry(OPENAPI_URL)
-    except Exception as exc:  # noqa: BLE001
-        print(f"ERROR: cannot fetch OpenAPI ({OPENAPI_URL}): {exc}", file=sys.stderr)
-        return 2
-
+def check_paths(
+    openapi: dict[str, Any],
+    endpoints_dir: Path,
+    issues: list[dict[str, str]],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Path coverage. Returns (endpoint -> OpenAPI path, endpoint -> lib file)."""
     api_paths = set(openapi.get("paths", {}).keys())
     lib_endpoints = discover_lib_endpoints(endpoints_dir)
     if not lib_endpoints:
@@ -498,9 +668,8 @@ def main() -> int:
         if filename not in lib_endpoints:
             issues.append(issue("error", "endpoint_const_missing", f"Const ENDPOINT manquante: {filename}"))
 
-    # Path coverage (dynamic template matching)
     endpoint_to_path: dict[str, str] = {}
-    for filename, endpoint in lib_endpoints.items():
+    for endpoint in lib_endpoints.values():
         matched = match_openapi_path(endpoint, api_paths)
         if matched:
             endpoint_to_path[endpoint] = matched
@@ -510,30 +679,29 @@ def main() -> int:
             )
 
     covered = set(endpoint_to_path.values())
-    # An OpenAPI path is covered if its normalized form matches a lib endpoint mapping
-    uncovered = []
-    for path in sorted(api_paths):
-        if path in covered:
-            continue
-        # Also covered if another mapping points to same template
-        if any(normalize_template_path(path) == normalize_template_path(c) for c in covered):
-            continue
-        uncovered.append(path)
+    uncovered = [
+        path
+        for path in sorted(api_paths)
+        if path not in covered
+        and not any(normalize_template_path(path) == normalize_template_path(c) for c in covered)
+    ]
     if uncovered:
         issues.append(
-            issue(
-                "error",
-                "paths_missing_in_lib",
-                f"Paths OpenAPI non couverts par la lib: {uncovered}",
-            )
+            issue("error", "paths_missing_in_lib", f"Paths OpenAPI non couverts par la lib: {uncovered}")
         )
+    return endpoint_to_path, {endpoint: name for name, endpoint in lib_endpoints.items()}
 
-    # Query params for every mapped endpoint
-    file_by_endpoint = {ep: name for name, ep in lib_endpoints.items()}
+
+def check_query_params(
+    openapi: dict[str, Any],
+    endpoints_dir: Path,
+    endpoint_to_path: dict[str, str],
+    file_by_endpoint: dict[str, str],
+    issues: list[dict[str, str]],
+) -> None:
     for endpoint, openapi_path in sorted(endpoint_to_path.items()):
-        filename = file_by_endpoint[endpoint]
         api_params = openapi_query_param_names(openapi, openapi_path)
-        lib_params = php_endpoint_query_keys(endpoints_dir / filename)
+        lib_params = php_endpoint_query_keys(endpoints_dir / file_by_endpoint[endpoint])
         missing_params = api_params - lib_params
         extra_params = lib_params - api_params
         if missing_params:
@@ -553,184 +721,298 @@ def main() -> int:
                 )
             )
 
-    # Enum ↔ OpenAPI param value sets (dynamic matching).
-    # OpenAPI is the base for enum comparison. Exception: /chauffage?chauffages, where
-    # the OpenAPI lags the live API (IDs 8–9); the lib must mirror the live API, so
-    # upstream (GitHub/live) IDs are merged in for that param only.
-    enums = load_all_enums(enum_dir)
-    param_sets = collect_openapi_param_sets(openapi)
 
-    # Secondary: detect OpenAPI vs upstream (GitHub / live probe) drift for chauffage
-    heater_upstream: set[int] | None = None
-    try:
-        heater_ids = parse_chauffage_ids_from_ts(fetch_text(GITHUB_CHAUFFAGE))
-        heater_upstream = set(heater_ids.keys())
-        notes.append(f"Chauffage IDs GitHub develop ({len(heater_ids)} types): {sorted(heater_ids)}")
-    except Exception:
-        try:
-            heater_ids = probe_heater_ids()
-            heater_upstream = set(heater_ids.keys())
-            notes.append(f"Chauffage IDs sondés via API ({len(heater_ids)} types): {sorted(heater_ids)}")
-        except Exception as exc:  # noqa: BLE001
-            issues.append(
-                issue("warn", "heater_upstream_failed", f"Contrôle amont chauffage impossible: {exc}")
-            )
+def sort_values(values: set[str]) -> list[str]:
+    return sorted(
+        values,
+        key=lambda x: (not str(x).isdigit(), int(x) if str(x).isdigit() else x),
+    )
 
-    openapi_heater_ids: set[int] = set()
-    for path, name, values in param_sets:
-        if "chauffage" in path or name == "chauffages":
-            for value in values:
-                if str(value).isdigit():
-                    openapi_heater_ids.add(int(value))
 
-    if heater_upstream is not None and openapi_heater_ids:
-        only_upstream = heater_upstream - openapi_heater_ids
-        only_openapi = openapi_heater_ids - heater_upstream
-        if only_upstream:
-            issues.append(
-                issue(
-                    "warn",
-                    "openapi_heater_lag",
-                    f"OpenAPI /chauffage?chauffages en retard vs GitHub/live: "
-                    f"IDs {sorted(only_upstream)} absents de l'OpenAPI "
-                    f"(la lib suit le live : ces IDs sont requis dans HeaterEnum)",
-                )
-            )
-        if only_openapi:
-            issues.append(
-                issue(
-                    "warn",
-                    "openapi_heater_stale",
-                    f"OpenAPI /chauffage?chauffages liste des IDs absents de GitHub/live: "
-                    f"{sorted(only_openapi)}",
-                )
-            )
-    elif heater_upstream is not None and not openapi_heater_ids:
+def report_openapi_lag(
+    kind: str,
+    openapi_path: str,
+    param_name: str,
+    openapi_ids: set[int],
+    live: set[int],
+    issues: list[dict[str, str]],
+) -> None:
+    """Informative: the OpenAPI documentation differs from what the live API accepts."""
+    where = f"{openapi_path}?{param_name}"
+    if live - openapi_ids:
         issues.append(
             issue(
                 "warn",
-                "openapi_heater_ids_unparsed",
-                "Impossible d'extraire les IDs chauffage depuis l'OpenAPI "
-                f"(amont: {sorted(heater_upstream)})",
+                f"openapi_{kind}_lag",
+                f"OpenAPI {where} en retard vs live: IDs {sorted(live - openapi_ids)} absents de l'OpenAPI "
+                f"(la lib suit le live : ces IDs sont requis dans l'enum)",
+            )
+        )
+    if openapi_ids - live:
+        issues.append(
+            issue(
+                "warn",
+                f"openapi_{kind}_stale",
+                f"OpenAPI {where} liste des IDs refusés par le live: {sorted(openapi_ids - live)}",
             )
         )
 
-    matches = match_enums_to_param_sets(enums, param_sets)
+
+def cross_check_github_heaters(live: set[int], issues: list[dict[str, str]], notes: list[str]) -> None:
+    """Secondary signal only: GitHub develop can be ahead of production."""
+    try:
+        github = parse_chauffage_ids_from_ts(fetch_text(GITHUB_CHAUFFAGE))
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"GitHub develop indisponible, recoupement chauffage ignoré ({exc})")
+        return
+    if not github:
+        issues.append(
+            issue(
+                "warn",
+                "github_heater_unparsed",
+                "Aucun ID chauffage extrait de chauffage.ts (format modifié ?) : recoupement ignoré",
+            )
+        )
+        return
+    notes.append(f"Chauffage IDs GitHub develop ({len(github)} types): {sorted(github)}")
+    ahead = set(github) - live
+    if ahead:
+        notes.append(f"GitHub develop en avance sur le live (non exigés dans la lib): {sorted(ahead)}")
+    behind = live - set(github)
+    if behind:
+        notes.append(f"Live en avance sur GitHub develop: {sorted(behind)}")
+
+
+def check_slugs(
+    enum_file: str,
+    enum_path: Path,
+    consts: dict[str, int | str],
+    openapi: dict[str, Any],
+    openapi_path: str,
+    live: set[int] | None,
+    issues: list[dict[str, str]],
+) -> None:
+    """Slug => const map of an enum against the API, both ways for thematics."""
+    slug_map = parse_slug_map(enum_path, consts)
+    if not slug_map:
+        return
+
+    is_thematic = "thematique" in openapi_path or "thematique" in enum_file.lower()
+    api_slugs: dict[str, int] = {}
+    if is_thematic:
+        try:
+            listing = fetch_json_retry(f"{API_BASE}/thematiques")
+            for item in listing.get("data") or []:
+                if isinstance(item, dict) and "slug" in item and "id" in item:
+                    api_slugs[str(item["slug"])] = int(item["id"])
+        except Exception as exc:  # noqa: BLE001
+            issues.append(issue("warn", "thematiques_fetch_failed", str(exc)))
+    from_listing = bool(api_slugs)
+    if not api_slugs:
+        # From OpenAPI id descriptions on params
+        for param in openapi_params(openapi, openapi_path):
+            if param.get("in") == "path" or param.get("name") == "id":
+                api_slugs.update({slug: i for i, slug in extract_id_list(param.get("description") or "").items()})
+
+    for slug, tid in api_slugs.items():
+        if slug not in slug_map:
+            issues.append(issue("error", "enum_slug_missing", f"{enum_file}: slug manquant '{slug}' (id={tid})"))
+        elif slug_map[slug] != tid:
+            issues.append(
+                issue(
+                    "error",
+                    "enum_slug_id_mismatch",
+                    f"{enum_file}: slug '{slug}' lib={slug_map[slug]} api={tid}",
+                )
+            )
+
+    # Reverse: a lib slug must point to an ID the API lists or accepts live (e.g. hidden thematic 12).
+    if is_thematic and from_listing and live is not None:
+        known_ids = set(api_slugs.values()) | live
+        for slug, tid in slug_map.items():
+            if tid not in known_ids:
+                issues.append(
+                    issue(
+                        "error",
+                        "enum_slug_extra",
+                        f"{enum_file}: slug '{slug}' (id={tid}) absent de l'API (liste et live)",
+                    )
+                )
+
+
+def check_enums(
+    enum_dir: Path,
+    openapi: dict[str, Any],
+    live_ids: LiveIds,
+    issues: list[dict[str, str]],
+    notes: list[str],
+) -> None:
+    """Enum values vs OpenAPI, merged with the IDs the live API accepts (heaters, thematics)."""
+    enums = load_all_enums(enum_dir)
+    matches = match_enums_to_param_sets(enums, collect_openapi_param_sets(openapi))
     matched_enum_files = {m[0] for m in matches}
     for enum_file in sorted(enums):
         if enum_file not in matched_enum_files:
             issues.append(
-                issue(
-                    "warn",
-                    "enum_unmatched",
-                    f"{enum_file}: aucun param OpenAPI automatiquement associé",
-                )
+                issue("warn", "enum_unmatched", f"{enum_file}: aucun param OpenAPI automatiquement associé")
             )
 
-    def _sort_values(values: set[str]) -> list[str]:
-        return sorted(
-            values,
-            key=lambda x: (not str(x).isdigit(), int(x) if str(x).isdigit() else x),
-        )
-
-    thematic_live: set[int] | None = None
-    try:
-        thematic_live = probe_thematic_ids()
-    except Exception as exc:  # noqa: BLE001
-        issues.append(issue("warn", "thematic_probe_failed", f"Sondage thématiques impossible: {exc}"))
-
     for enum_file, openapi_path, param_name, api_vals, lib_vals in matches:
-        if thematic_live and "thematique" in openapi_path and param_name == "id":
-            hidden = thematic_live - {int(v) for v in api_vals if str(v).isdigit()}
-            if hidden:
-                notes.append(f"Thématiques live absentes de l'OpenAPI (lib alignée sur le live): {sorted(hidden)}")
-            api_vals = set(api_vals) | {str(i) for i in thematic_live}
-        if heater_upstream and ("chauffage" in openapi_path or param_name == "chauffages"):
-            api_vals = set(api_vals) | {str(i) for i in heater_upstream}
+        kind = live_kind(openapi_path, param_name)
+        live: set[int] | None = None
+        if kind:
+            openapi_ids = int_values(api_vals)
+            live = live_ids.get(kind, openapi_ids | int_values(lib_vals))
+            if live is not None:
+                report_openapi_lag(kind, openapi_path, param_name, openapi_ids, live, issues)
+                api_vals = set(api_vals) | live
+                if kind == "heater":
+                    cross_check_github_heaters(live, issues, notes)
+
         api_cmp = values_as_comparable(api_vals)
         lib_cmp = values_as_comparable(lib_vals)
         missing = api_cmp - lib_cmp
         extra = lib_cmp - api_cmp
 
-        had_gap = False
         if missing:
-            had_gap = True
             issues.append(
                 issue(
                     "error",
                     "enum_values_missing",
                     f"{enum_file} vs {openapi_path}?{param_name}: valeurs OpenAPI absentes de la lib: "
-                    f"{_sort_values(missing)}",
+                    f"{sort_values(missing)}",
                 )
             )
         if extra:
-            had_gap = True
             # Error: the lib must not expose values the API does not accept. Exception: when
-            # the live thematic probe failed, the extras cannot be checked, so it is only a
-            # warning (a network hiccup must not open a false drift issue).
-            unverified = thematic_live is None and "thematique" in openapi_path and param_name == "id"
+            # the live probe failed, extras cannot be checked, so it is only a warning (a
+            # network hiccup must not open a false drift issue).
+            unverified = kind is not None and live is None
             issues.append(
                 issue(
                     "warn" if unverified else "error",
                     "enum_values_unverified" if unverified else "enum_values_extra",
-                    f"{enum_file} vs {openapi_path}?{param_name}: valeurs lib absentes de l'OpenAPI: "
-                    f"{_sort_values(extra)}",
+                    f"{enum_file} vs {openapi_path}?{param_name}: valeurs lib absentes de l'OpenAPI"
+                    f"{' (live non vérifié)' if unverified else ''}: {sort_values(extra)}",
                 )
             )
-        if not had_gap:
+        if not missing and not extra:
             notes.append(f"Enum {enum_file} aligné sur {openapi_path}?{param_name}")
 
-        # Slug map check when enum exposes slug => const
-        enum_path = enum_dir / enum_file
-        slug_map = parse_slug_map(enum_path, enums[enum_file])
-        if slug_map:
-            # Prefer live list if this looks like thematics
-            api_slugs: dict[str, int] = {}
-            if "thematique" in openapi_path or "thematique" in enum_file.lower():
-                try:
-                    live = fetch_json(f"{API_BASE}/thematiques")
-                    for item in live.get("data") or []:
-                        if isinstance(item, dict) and "slug" in item and "id" in item:
-                            api_slugs[str(item["slug"])] = int(item["id"])
-                except Exception as exc:  # noqa: BLE001
-                    issues.append(issue("warn", "thematiques_fetch_failed", str(exc)))
-            if not api_slugs:
-                # From OpenAPI id descriptions on path params
-                for param in openapi_params(openapi, openapi_path, "path"):
-                    api_slugs.update(
-                        {slug: i for i, slug in extract_id_list(param.get("description") or "").items()}
-                    )
-                for param in openapi_params(openapi, openapi_path):
-                    if param.get("name") == "id":
-                        api_slugs.update(
-                            {slug: i for i, slug in extract_id_list(param.get("description") or "").items()}
-                        )
-            for slug, tid in api_slugs.items():
-                if slug not in slug_map:
-                    issues.append(
-                        issue("error", "enum_slug_missing", f"{enum_file}: slug manquant '{slug}' (id={tid})")
-                    )
-                elif slug_map[slug] != tid:
-                    issues.append(
-                        issue(
-                            "error",
-                            "enum_slug_id_mismatch",
-                            f"{enum_file}: slug '{slug}' lib={slug_map[slug]} api={tid}",
-                        )
-                    )
+        check_slugs(enum_file, enum_dir / enum_file, enums[enum_file], openapi, openapi_path, live, issues)
 
-    # Live smoke for every OpenAPI path + every lib endpoint (URL built from OpenAPI)
-    smoke_failures: list[str] = []
-    smoked_paths: set[str] = set()
-    for openapi_path in sorted(api_paths):
+
+def check_validation_rules(issues: list[dict[str, str]], notes: list[str]) -> None:
+    """Boundary values the lib enforces must be accepted/refused the same way by the live API."""
+    checked = 0
+    for label, path, params, accepted in VALIDATION_PROBES:
+        url = API_BASE + path + "?" + urllib.parse.urlencode(params)
+        try:
+            status = with_retries(lambda: fetch_status(url))
+        except Exception as exc:  # noqa: BLE001
+            issues.append(issue("warn", "validation_probe_failed", f"Sondage validation '{label}' impossible: {exc}"))
+            continue
+        checked += 1
+        live_accepts = 200 <= status < 300
+        if live_accepts != accepted:
+            issues.append(
+                issue(
+                    "error",
+                    "validation_drift",
+                    f"{label}: l'API répond HTTP {status} "
+                    f"({'accepté' if live_accepts else 'refusé'}), la lib suppose "
+                    f"{'accepté' if accepted else 'refusé'}",
+                )
+            )
+    notes.append(f"Validation live: {checked}/{len(VALIDATION_PROBES)} bornes vérifiées")
+
+
+def check_entity_item(
+    endpoint: str,
+    endpoint_file: Path,
+    item: dict[str, Any],
+    entity_dir: Path,
+    issues: list[dict[str, str]],
+) -> None:
+    """Keys the entity reads in fromArray must exist in a live payload."""
+    entity_name = discover_entity_class(endpoint_file)
+    if not entity_name or not entity_dir.is_dir():
+        return
+    entity_path = entity_dir / f"{entity_name}.php"
+    if not entity_path.exists():
+        return
+
+    required = entity_fromarray_keys(entity_path)
+    # Alternatives: footprintDetail vs items — presence of either is OK
+    alternatives: list[str] = []
+    if "footprintDetail" in required and "items" in required:
+        alternatives = ["footprintDetail", "items"]
+        required = required - set(alternatives)
+    if alternatives and not any(a in item for a in alternatives):
+        issues.append(
+            issue("warn", "entity_alt_keys_missing", f"{endpoint}: aucune des clés {alternatives} présente")
+        )
+    # fromArray often has defaults for missing keys — only error if clearly primary identity fields
+    primary = (required - set(item.keys())) & {"id", "name", "slug", "value", "ecv"}
+    if primary:
+        issues.append(
+            issue(
+                "error",
+                "entity_schema_keys",
+                f"{endpoint} ({entity_name}): clés manquantes {sorted(primary)} (got {sorted(item.keys())})",
+            )
+        )
+
+    # Nested entities referenced by fromArray
+    for class_name in sorted(set(nested_entity_refs(entity_path).values())):
+        nested_path = entity_dir / f"{class_name}.php"
+        if not nested_path.exists():
+            continue
+        if class_name == "Usage" and isinstance(item.get("usage"), dict):
+            # Usage special-case: API uses peryear/defaultyears
+            usage_keys = {k.lower() for k in item["usage"]}
+            needed = {k.lower() for k in entity_fromarray_keys(nested_path)}
+            if not needed <= usage_keys:
+                issues.append(
+                    issue(
+                        "error",
+                        "nested_schema_keys",
+                        f"{endpoint}: Usage keys manquantes (got {sorted(item['usage'].keys())})",
+                    )
+                )
+        elif class_name == "Item":
+            details = item.get("footprintDetail") or item.get("items")
+            if (
+                isinstance(details, list)
+                and details
+                and isinstance(details[0], dict)
+                and not {"id", "value"} <= set(details[0].keys())
+            ):
+                issues.append(
+                    issue("error", "nested_schema_keys", f"{endpoint}: Item invalide {details[0]!r}")
+                )
+
+
+def run_smoke(
+    openapi: dict[str, Any],
+    endpoints_dir: Path,
+    entity_dir: Path,
+    endpoint_to_path: dict[str, str],
+    file_by_endpoint: dict[str, str],
+    issues: list[dict[str, str]],
+    notes: list[str],
+) -> list[str]:
+    """Live smoke for every OpenAPI path (URL built from OpenAPI). Returns failures."""
+    failures: list[str] = []
+    for openapi_path in sorted(openapi.get("paths", {})):
         url = build_smoke_url(API_BASE, openapi_path, openapi)
-        smoked_paths.add(openapi_path)
         try:
             payload = fetch_json_retry(url)
         except Exception as exc:  # noqa: BLE001
-            smoke_failures.append(f"{openapi_path}: {exc}")
+            failures.append(f"{openapi_path}: {exc}")
             continue
 
+        issues_before = len(issues)
         if not isinstance(payload, dict) or "data" not in payload:
             issues.append(issue("error", "smoke_schema_wrapper", f"Smoke {openapi_path}: wrapper sans 'data'"))
             continue
@@ -740,104 +1022,71 @@ def main() -> int:
             issues.append(issue("warn", "smoke_empty", f"Smoke {openapi_path}: data vide ({url})"))
             continue
 
-        # Entity schema: if a lib endpoint maps here and hydrates an entity, check fromArray keys
         for endpoint, mapped in endpoint_to_path.items():
-            if mapped != openapi_path:
-                continue
-            endpoint_file = endpoints_dir / file_by_endpoint[endpoint]
-            entity_name = discover_entity_class(endpoint_file)
-            if not entity_name or not entity_dir.is_dir():
-                continue
-            entity_path = entity_dir / f"{entity_name}.php"
-            if not entity_path.exists():
-                continue
-            required = entity_fromarray_keys(entity_path)
-            # Alternatives: footprintDetail vs items — presence of either is OK
-            alternatives = []
-            if "footprintDetail" in required and "items" in required:
-                alternatives = ["footprintDetail", "items"]
-                required = required - {"footprintDetail", "items"}
-            missing = required - set(item.keys())
-            # Drop keys that are nested-only constructs
-            missing -= {"items", "footprintDetail"} if alternatives else set()
-            if alternatives and not any(a in item for a in alternatives):
-                issues.append(
-                    issue(
-                        "warn",
-                        "entity_alt_keys_missing",
-                        f"{endpoint}: aucune des clés {alternatives} présente",
-                    )
-                )
-            if missing:
-                # fromArray often has defaults for missing keys — only error if clearly primary identity fields
-                primary = missing & {"id", "name", "slug", "value", "ecv"}
-                if primary:
-                    issues.append(
-                        issue(
-                            "error",
-                            "entity_schema_keys",
-                            f"{endpoint} ({entity_name}): clés manquantes {sorted(primary)} "
-                            f"(got {sorted(item.keys())})",
-                        )
-                    )
+            if mapped == openapi_path:
+                check_entity_item(endpoint, endpoints_dir / file_by_endpoint[endpoint], item, entity_dir, issues)
 
-            # Nested objects/lists referenced by entity
-            for nested_name in nested_entity_refs(entity_path):
-                nested_path = entity_dir / f"{nested_name[0].upper() + nested_name[1:]}.php"
-                # Try exact class file from refs values
-            for _field, class_name in nested_entity_refs(entity_path).items():
-                nested_path = entity_dir / f"{class_name}.php"
-                if not nested_path.exists():
-                    continue
-                nested_keys = entity_fromarray_keys(nested_path)
-                # Find nested payload: usage dict, or first element of items/footprintDetail
-                candidates: list[dict[str, Any]] = []
-                for key, val in item.items():
-                    if isinstance(val, dict) and class_name.lower() in key.lower():
-                        candidates.append(val)
-                    if isinstance(val, dict) and nested_keys and nested_keys <= {k.lower() for k in val} | set(val):
-                        candidates.append(val)
-                    if isinstance(val, list) and val and isinstance(val[0], dict):
-                        if {"id", "value"} <= set(val[0].keys()) and class_name in {"Item"}:
-                            candidates.append(val[0])
-                # Usage special-case: API uses peryear/defaultyears
-                if class_name == "Usage" and isinstance(item.get("usage"), dict):
-                    usage = item["usage"]
-                    usage_l = {k.lower() for k in usage}
-                    needed = {k.lower() for k in nested_keys}
-                    if not needed <= usage_l:
-                        issues.append(
-                            issue(
-                                "error",
-                                "nested_schema_keys",
-                                f"{endpoint}: Usage keys manquantes (got {sorted(usage.keys())})",
-                            )
-                        )
-                elif class_name == "Item":
-                    details = item.get("footprintDetail") or item.get("items")
-                    if isinstance(details, list) and details and isinstance(details[0], dict):
-                        if not {"id", "value"} <= set(details[0].keys()):
-                            issues.append(
-                                issue(
-                                    "error",
-                                    "nested_schema_keys",
-                                    f"{endpoint}: Item invalide {details[0]!r}",
-                                )
-                            )
+        if len(issues) == issues_before:
+            notes.append(f"Smoke {openapi_path} OK")
+    return failures
 
-        notes.append(f"Smoke {openapi_path} OK")
+
+# --------------------------------------------------------------------------- main
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="Project root (default: cwd)")
+    parser.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+    parser.add_argument(
+        "--budget",
+        type=float,
+        default=DEFAULT_BUDGET_SECONDS,
+        help=f"Global time budget in seconds (default: {DEFAULT_BUDGET_SECONDS})",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=DEFAULT_MIN_INTERVAL,
+        help=f"Minimum pause between requests in seconds (default: {DEFAULT_MIN_INTERVAL})",
+    )
+    args = parser.parse_args()
+    root: Path = args.root.resolve()
+    enum_dir = root / "src" / "Enum"
+    endpoints_dir = root / "src" / "Endpoints"
+    entity_dir = root / "src" / "Entity"
+
+    if not enum_dir.is_dir() or not endpoints_dir.is_dir():
+        print(f"ERROR: expected src/Enum and src/Endpoints under {root}", file=sys.stderr)
+        return 2
+
+    set_budget(args.budget)
+    set_min_interval(args.delay)
+    issues: list[dict[str, str]] = []
+    notes: list[str] = []
+
+    try:
+        openapi = fetch_json_retry(OPENAPI_URL)
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR: cannot fetch OpenAPI ({OPENAPI_URL}): {exc}", file=sys.stderr)
+        return 2
+    api_paths = set(openapi.get("paths", {}).keys())
+
+    endpoint_to_path, file_by_endpoint = check_paths(openapi, endpoints_dir, issues)
+    check_query_params(openapi, endpoints_dir, endpoint_to_path, file_by_endpoint, issues)
+    check_enums(enum_dir, openapi, LiveIds(issues), issues, notes)
+    check_validation_rules(issues, notes)
+    smoke_failures = run_smoke(
+        openapi, endpoints_dir, entity_dir, endpoint_to_path, file_by_endpoint, issues, notes
+    )
 
     errors = [i for i in issues if i["level"] == "error"]
-    warns = [i for i in issues if i["level"] == "warn"]
-
     if smoke_failures and not errors:
         for failure in smoke_failures:
             print(f"ERROR: smoke échoué: {failure}", file=sys.stderr)
         return 2
-    if smoke_failures:
-        for failure in smoke_failures:
-            issues.append(issue("warn", "smoke_failed", f"Smoke échoué: {failure}"))
-        warns = [i for i in issues if i["level"] == "warn"]
+    for failure in smoke_failures:
+        issues.append(issue("warn", "smoke_failed", f"Smoke échoué: {failure}"))
+    warns = [i for i in issues if i["level"] == "warn"]
 
     report = {
         "ok": len(errors) == 0,

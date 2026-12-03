@@ -4,6 +4,17 @@ Tous les changements notables de ce projet sont documentés dans ce fichier.
 
 ## [Non publié]
 
+### Modifié
+
+- **Script** `verify_api_parity.py` : l'API **live** est l'autorité pour les IDs chauffage et thématiques (sondage avec retries, borne = plus grand ID connu + 3). GitHub `develop` n'est plus qu'un recoupement secondaire (simple note, jamais une erreur : `develop` peut être en avance sur la production).
+- **Script** : les avertissements `openapi_heater_lag` / `openapi_heater_stale` existent aussi pour les thématiques (`openapi_thematic_lag` / `openapi_thematic_stale`) ; le sondage chauffage, comme celui des thématiques, dégrade les écarts en avertissement s'il échoue ou ne renvoie aucun ID.
+- **Script** : 19 bornes de validation sont sondées en live (`m2`, `month`, `occupencyRate`, `includeConstruction`, `ignoreRadiativeForcing`, `detail`, `category`) et comparées à ce que la lib impose (erreur `validation_drift`).
+- **Script** : un slug d'enum thématique dont l'ID n'existe ni dans `/thematiques` ni en live est une erreur (`enum_slug_extra`).
+- **Script** : requêtes espacées de 0,5 s (`--delay`, ~55 requêtes en ~35 s), `Retry-After` respecté sur 429/503, marge de sondage ramenée à +3, `User-Agent` identifiant le projet ; `IMPACTCO2_API_KEY` (optionnel, secret du workflow) est envoyée en Bearer à l'API Impact CO₂ uniquement, jamais à GitHub.
+- **Script** : budget de temps global (`--budget`, 480 s par défaut) pour rester sous le timeout du workflow ; les erreurs HTTP 4xx ne sont plus rejouées.
+- **Script** : code mort retiré, `main()` découpé en fonctions, extraction des clés PHP limitée à la méthode `fromArray` et aux arguments de `parent::__construct`.
+- **Tests** : `scripts/tests/` (29 tests hors-ligne, `make test-script`), exécutés par la CI.
+
 ### Corrigé
 
 - **Script** `verify_api_parity.py` : le sondage des thématiques réessaie (3 tentatives, timeout 45 s) et distingue « ID inconnu » (HTTP 400/404) d'une panne réseau. Si le sondage échoue, l'écart devient un avertissement (`enum_values_unverified`) au lieu d'une erreur, pour ne plus ouvrir de fausse issue de dérive.
