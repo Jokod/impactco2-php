@@ -105,7 +105,7 @@ Ne pas dump le JSON brut sauf si demandé. Citer la doc : [API Impact CO₂](htt
 - `/chauffage` ne renvoie pas les `id` dans `data` → le script sonde `?chauffages=N` (données vides = ID inconnu). GitHub `develop` peut être en avance sur la prod : il ne sert que de recoupement (note).
 - Ne pas spammer l'API publique (accès anonyme coupable) : le script espace ses requêtes (`--delay`, ~55 requêtes / ~35 s). Ne pas le relancer en boucle ; clé optionnelle via `IMPACTCO2_API_KEY`.
 - Modifier le script : lancer `make test-script` (tests hors-ligne, `scripts/tests/`).
-- Les IDs transport `100–204` sont des variantes détaillées : elles sont toutes dans `TransportsEnum` (ex. `CAR_SMALL_PETROL`, `CAR_HYBRID_5`).
+- Les IDs transport `100–212` sont des variantes détaillées : elles sont toutes dans `TransportsEnum` (ex. `CAR_SMALL_PETROL`, `CAR_HYBRID_5`).
 
 ## Hors scope
 

@@ -16,6 +16,8 @@ class TransportsEnumTest extends TestCase
         $this->assertSame('Van', TransportsEnum::getName(TransportsEnum::VAN));
         $this->assertSame('Voiture - Petite - Essence', TransportsEnum::getName(TransportsEnum::CAR_SMALL_PETROL));
         $this->assertSame('Voiture hybride (5 personnes)', TransportsEnum::getName(TransportsEnum::CAR_HYBRID_5));
+        $this->assertSame('Camping-car (2 personnes)', TransportsEnum::getName(TransportsEnum::CAMPER_VAN_2));
+        $this->assertSame('Van (5 personnes)', TransportsEnum::getName(TransportsEnum::VAN_5));
         $this->assertSame('Non défini', TransportsEnum::getName(null));
         $this->assertSame('Non défini', TransportsEnum::getName(999));
     }
@@ -55,6 +57,8 @@ class TransportsEnumTest extends TestCase
         $this->assertSame('🚐', TransportsEnum::getEmoji(TransportsEnum::VAN));
         $this->assertSame('🚗', TransportsEnum::getEmoji(TransportsEnum::CAR_SMALL_PETROL));
         $this->assertSame('🚗🔋', TransportsEnum::getEmoji(TransportsEnum::CAR_HYBRID));
+        $this->assertSame('🚐👥', TransportsEnum::getEmoji(TransportsEnum::CAMPER_VAN_2));
+        $this->assertSame('🚐👥', TransportsEnum::getEmoji(TransportsEnum::VAN_5));
         $this->assertSame('❓', TransportsEnum::getEmoji(null));
         $this->assertSame('❓', TransportsEnum::getEmoji(999));
     }
@@ -62,10 +66,12 @@ class TransportsEnumTest extends TestCase
     public function testToArrayCoversAllOpenApiIds(): void
     {
         $ids = TransportsEnum::toArray();
-        $this->assertCount(136, $ids);
+        $this->assertCount(144, $ids);
         $this->assertContains(TransportsEnum::PLANE, $ids);
         $this->assertContains(TransportsEnum::CAR_SMALL_PETROL, $ids);
         $this->assertContains(TransportsEnum::CAR_HYBRID_5, $ids);
+        $this->assertContains(TransportsEnum::CAMPER_VAN_2, $ids);
+        $this->assertContains(TransportsEnum::VAN_5, $ids);
         $this->assertSame($ids, array_values(array_unique($ids)));
     }
 }
