@@ -2,6 +2,14 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [2.1.1] - 2026-12-16
+
+### Sécurité
+
+- **Dépendances** : `guzzlehttp/guzzle` requis en `^7.17.4` (au lieu de `^7.9`) pour exclure les versions touchées par deux avis de sécurité : en-têtes de réponse mal interprétés (GHSA-q8xj-qg45-4pvq, corrigé en 7.17.4) et identifiants de proxy divulgués par le stream handler (GHSA-fhrc-5gm6-wm85, corrigé en 7.17.1). `composer.lock` : Guzzle 7.19.0, `guzzlehttp/psr7` 2.13.8.
+
+[2.1.1]: https://github.com/jokod/impactco2-php/compare/2.1.0...2.1.1
+
 ## [2.1.0] - 2026-12-16
 
 ### Ajouté
