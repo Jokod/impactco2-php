@@ -4,6 +4,10 @@ Tous les changements notables de ce projet sont documentés dans ce fichier.
 
 ## [Non publié]
 
+### Ajouté
+
+- **TransportsEnum** : nouveaux transports de l'API (OpenAPI) `205`–`212` : `CAMPER_VAN_2`…`CAMPER_VAN_5` (camping-car, 2 à 5 personnes) et `VAN_2`…`VAN_5` (van, 2 à 5 personnes). Détecté par le workflow de parité (issue #3).
+
 ### Modifié
 
 - **Script** `verify_api_parity.py` : l'API **live** est l'autorité pour les IDs chauffage et thématiques (sondage avec retries, borne = plus grand ID connu + 3). GitHub `develop` n'est plus qu'un recoupement secondaire (simple note, jamais une erreur : `develop` peut être en avance sur la production).
