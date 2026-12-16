@@ -2,7 +2,7 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
-## [Non publié]
+## [2.1.0] - 2026-12-16
 
 ### Ajouté
 
@@ -22,6 +22,8 @@ Tous les changements notables de ce projet sont documentés dans ce fichier.
 ### Corrigé
 
 - **Script** `verify_api_parity.py` : le sondage des thématiques réessaie (3 tentatives, timeout 45 s) et distingue « ID inconnu » (HTTP 400/404) d'une panne réseau. Si le sondage échoue, l'écart devient un avertissement (`enum_values_unverified`) au lieu d'une erreur, pour ne plus ouvrir de fausse issue de dérive.
+
+[2.1.0]: https://github.com/jokod/impactco2-php/compare/2.0.0...2.1.0
 
 ## [2.0.0] - 2026-11-29
 
