@@ -24,7 +24,7 @@ composer-update: composer.lock ## Update vendors to last version
 	$(COMPOSER) update
 
 ## —— Quality insurance ✨ ——————————————————————————————————————————————————————
-check: lint test ## Run all coding standards checks
+check: lint test test-script ## Run all coding standards checks
 
 lint: ## Lint files with php-cs-fixer
 	$(PHP_CS_FIXER) fix --dry-run
@@ -37,6 +37,9 @@ test: ## Run tests
 
 test-coverage: ## Run tests with coverage
 	XDEBUG_MODE=coverage $(PHPUNIT) --coverage-html=var/coverage --configuration phpunit.xml
+
+test-script: ## Run the offline unit tests of the API parity script
+	python3 -m unittest discover -s scripts/tests
 
 ## —— Impact CO₂ API 🌍 ————————————————————————————————————————————————————————
 verify-api: ## Verify library parity with Impact CO₂ OpenAPI + live API

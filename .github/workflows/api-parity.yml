@@ -18,6 +18,9 @@ jobs:
       - uses: actions/checkout@v5
 
       - id: verify
+        env:
+          # Optional: authenticated calls avoid the anonymous-access limits of the public API.
+          IMPACTCO2_API_KEY: ${{ secrets.IMPACTCO2_API_KEY }}
         run: |
           set -uo pipefail
           set +e

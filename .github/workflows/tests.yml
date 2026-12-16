@@ -29,6 +29,9 @@ jobs:
     - name: Run PHPUnit
       run: vendor/bin/phpunit --configuration phpunit.xml
 
+    - name: Test API parity script
+      run: python3 -m unittest discover -s scripts/tests -v
+
   coverage:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'

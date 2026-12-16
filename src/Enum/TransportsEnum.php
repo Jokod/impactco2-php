@@ -142,6 +142,14 @@ class TransportsEnum
     public const CAR_HYBRID_3 = 202;
     public const CAR_HYBRID_4 = 203;
     public const CAR_HYBRID_5 = 204;
+    public const CAMPER_VAN_2 = 205;
+    public const CAMPER_VAN_3 = 206;
+    public const CAMPER_VAN_4 = 207;
+    public const CAMPER_VAN_5 = 208;
+    public const VAN_2 = 209;
+    public const VAN_3 = 210;
+    public const VAN_4 = 211;
+    public const VAN_5 = 212;
 
     /**
      * List of names for each type
@@ -285,6 +293,14 @@ class TransportsEnum
         self::CAR_HYBRID_3               => 'Voiture hybride (3 personnes)',
         self::CAR_HYBRID_4               => 'Voiture hybride (4 personnes)',
         self::CAR_HYBRID_5               => 'Voiture hybride (5 personnes)',
+        self::CAMPER_VAN_2               => 'Camping-car (2 personnes)',
+        self::CAMPER_VAN_3               => 'Camping-car (3 personnes)',
+        self::CAMPER_VAN_4               => 'Camping-car (4 personnes)',
+        self::CAMPER_VAN_5               => 'Camping-car (5 personnes)',
+        self::VAN_2                      => 'Van (2 personnes)',
+        self::VAN_3                      => 'Van (3 personnes)',
+        self::VAN_4                      => 'Van (4 personnes)',
+        self::VAN_5                      => 'Van (5 personnes)',
     ];
 
     /**
@@ -427,6 +443,14 @@ class TransportsEnum
         self::CAR_HYBRID_3               => '🚗🔋👥',
         self::CAR_HYBRID_4               => '🚗🔋👥',
         self::CAR_HYBRID_5               => '🚗🔋👥',
+        self::CAMPER_VAN_2               => '🚐👥',
+        self::CAMPER_VAN_3               => '🚐👥',
+        self::CAMPER_VAN_4               => '🚐👥',
+        self::CAMPER_VAN_5               => '🚐👥',
+        self::VAN_2                      => '🚐👥',
+        self::VAN_3                      => '🚐👥',
+        self::VAN_4                      => '🚐👥',
+        self::VAN_5                      => '🚐👥',
     ];
 
     public static function getName(?int $id): string
@@ -596,6 +620,14 @@ class TransportsEnum
             self::CAR_HYBRID_3,
             self::CAR_HYBRID_4,
             self::CAR_HYBRID_5,
+            self::CAMPER_VAN_2,
+            self::CAMPER_VAN_3,
+            self::CAMPER_VAN_4,
+            self::CAMPER_VAN_5,
+            self::VAN_2,
+            self::VAN_3,
+            self::VAN_4,
+            self::VAN_5,
         ];
     }
 }
