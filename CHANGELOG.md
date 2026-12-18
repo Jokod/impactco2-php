@@ -2,6 +2,14 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [2.1.2] - 2026-12-18
+
+### Modifié
+
+- **Dépendances** : mise à jour de `composer.lock` (`guzzlehttp/guzzle` 7.19.0 → 7.19.1 ; outils de développement : PHPUnit 12.5.50, PHP-CS-Fixer 3.95.33, Symfony 7.4.27, etc.). Aucun changement de contrainte dans `composer.json`, `composer audit` ne signale aucune faille.
+
+[2.1.2]: https://github.com/jokod/impactco2-php/compare/2.1.1...2.1.2
+
 ## [2.1.1] - 2026-12-16
 
 ### Sécurité
