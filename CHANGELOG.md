@@ -2,6 +2,18 @@
 
 Tous les changements notables de ce projet sont documentés dans ce fichier.
 
+## [3.0.0] - 2026-12-24
+
+### Supprimé (rupture de compatibilité)
+
+- **TransportsEnum** : les 25 constantes `CAR_SEDAN_*` (IDs `150`–`174`, catégorie « Berline ») sont supprimées. L'API Impact CO₂ les a retirées : elles sont absentes de l'OpenAPI et l'API live renvoie une liste vide pour ces IDs. `TransportEndpoint` lève désormais `InvalidArgumentException` pour ces IDs (issue #4).
+
+### Modifié
+
+- **Dépendances** : mise à jour de `composer.lock` (outils de développement : `sebastian/diff` 7.0.2, `seld/jsonlint` 1.12.5, `staabm/side-effects-detector` 1.0.6). Aucun changement de contrainte dans `composer.json`, `composer audit` ne signale aucune faille.
+
+[3.0.0]: https://github.com/jokod/impactco2-php/compare/2.1.2...3.0.0
+
 ## [2.1.2] - 2026-12-18
 
 ### Modifié

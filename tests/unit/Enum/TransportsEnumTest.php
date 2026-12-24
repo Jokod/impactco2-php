@@ -66,12 +66,14 @@ class TransportsEnumTest extends TestCase
     public function testToArrayCoversAllOpenApiIds(): void
     {
         $ids = TransportsEnum::toArray();
-        $this->assertCount(144, $ids);
+        $this->assertCount(119, $ids);
         $this->assertContains(TransportsEnum::PLANE, $ids);
         $this->assertContains(TransportsEnum::CAR_SMALL_PETROL, $ids);
         $this->assertContains(TransportsEnum::CAR_HYBRID_5, $ids);
         $this->assertContains(TransportsEnum::CAMPER_VAN_2, $ids);
         $this->assertContains(TransportsEnum::VAN_5, $ids);
         $this->assertSame($ids, array_values(array_unique($ids)));
+        // Catégorie « Berline » (150–174) retirée de l'API
+        $this->assertSame([], array_values(array_intersect(range(150, 174), $ids)));
     }
 }

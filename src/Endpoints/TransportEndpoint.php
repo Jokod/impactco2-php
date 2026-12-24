@@ -18,7 +18,7 @@ class TransportEndpoint extends Endpoint
      *
      * @param int $distance The distance in kilometers (km), zero or positive
      *                      Example: below 500km the data of the plane will not be visible.
-     * @param int[] $transports List of ids of the transports (TransportsEnum — tous les IDs OpenAPI, y compris 100–204)
+     * @param int[] $transports List of ids of the transports (TransportsEnum — tous les IDs OpenAPI, y compris les variantes détaillées)
      * @param bool|null $displayAll Return the emission calculation for all available transports. Otherwise return only those that make sense for the given distance
      * @param float|int|null $occupencyRate The average occupancy rate of the vehicle (number between 1 and 11)
      * @param int|null $includeConstruction Include the construction of the vehicle
