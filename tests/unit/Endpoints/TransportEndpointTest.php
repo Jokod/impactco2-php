@@ -91,6 +91,13 @@ class TransportEndpointTest extends TestCase
         new TransportEndpoint(100, [999]);
     }
 
+    public function testConstructorRejectsRemovedSedanIdentifier(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid transport identifier: 150');
+        new TransportEndpoint(100, [150]);
+    }
+
     public function testConstructorWithInvalidIgnoreRadiativeForcing(): void
     {
         $this->expectException(InvalidArgumentException::class);

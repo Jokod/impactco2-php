@@ -87,31 +87,6 @@ class TransportsEnum
     public const CAR_MEDIUM_PLUGIN_HYBRID_3 = 147;
     public const CAR_MEDIUM_PLUGIN_HYBRID_4 = 148;
     public const CAR_MEDIUM_PLUGIN_HYBRID_5 = 149;
-    public const CAR_SEDAN_PETROL = 150;
-    public const CAR_SEDAN_PETROL_2 = 151;
-    public const CAR_SEDAN_PETROL_3 = 152;
-    public const CAR_SEDAN_PETROL_4 = 153;
-    public const CAR_SEDAN_PETROL_5 = 154;
-    public const CAR_SEDAN_DIESEL = 155;
-    public const CAR_SEDAN_DIESEL_2 = 156;
-    public const CAR_SEDAN_DIESEL_3 = 157;
-    public const CAR_SEDAN_DIESEL_4 = 158;
-    public const CAR_SEDAN_DIESEL_5 = 159;
-    public const CAR_SEDAN_ELECTRIC = 160;
-    public const CAR_SEDAN_ELECTRIC_2 = 161;
-    public const CAR_SEDAN_ELECTRIC_3 = 162;
-    public const CAR_SEDAN_ELECTRIC_4 = 163;
-    public const CAR_SEDAN_ELECTRIC_5 = 164;
-    public const CAR_SEDAN_HYBRID = 165;
-    public const CAR_SEDAN_HYBRID_2 = 166;
-    public const CAR_SEDAN_HYBRID_3 = 167;
-    public const CAR_SEDAN_HYBRID_4 = 168;
-    public const CAR_SEDAN_HYBRID_5 = 169;
-    public const CAR_SEDAN_PLUGIN_HYBRID = 170;
-    public const CAR_SEDAN_PLUGIN_HYBRID_2 = 171;
-    public const CAR_SEDAN_PLUGIN_HYBRID_3 = 172;
-    public const CAR_SEDAN_PLUGIN_HYBRID_4 = 173;
-    public const CAR_SEDAN_PLUGIN_HYBRID_5 = 174;
     public const CAR_SUV_PETROL = 175;
     public const CAR_SUV_PETROL_2 = 176;
     public const CAR_SUV_PETROL_3 = 177;
@@ -238,31 +213,6 @@ class TransportsEnum
         self::CAR_MEDIUM_PLUGIN_HYBRID_3 => 'Voiture - Moyenne - Hybride rechargeable (3 personnes)',
         self::CAR_MEDIUM_PLUGIN_HYBRID_4 => 'Voiture - Moyenne - Hybride rechargeable (4 personnes)',
         self::CAR_MEDIUM_PLUGIN_HYBRID_5 => 'Voiture - Moyenne - Hybride rechargeable (5 personnes)',
-        self::CAR_SEDAN_PETROL           => 'Voiture - Berline - Essence',
-        self::CAR_SEDAN_PETROL_2         => 'Voiture - Berline - Essence (2 personnes)',
-        self::CAR_SEDAN_PETROL_3         => 'Voiture - Berline - Essence (3 personnes)',
-        self::CAR_SEDAN_PETROL_4         => 'Voiture - Berline - Essence (4 personnes)',
-        self::CAR_SEDAN_PETROL_5         => 'Voiture - Berline - Essence (5 personnes)',
-        self::CAR_SEDAN_DIESEL           => 'Voiture - Berline - Diesel',
-        self::CAR_SEDAN_DIESEL_2         => 'Voiture - Berline - Diesel (2 personnes)',
-        self::CAR_SEDAN_DIESEL_3         => 'Voiture - Berline - Diesel (3 personnes)',
-        self::CAR_SEDAN_DIESEL_4         => 'Voiture - Berline - Diesel (4 personnes)',
-        self::CAR_SEDAN_DIESEL_5         => 'Voiture - Berline - Diesel (5 personnes)',
-        self::CAR_SEDAN_ELECTRIC         => 'Voiture - Berline - Électrique',
-        self::CAR_SEDAN_ELECTRIC_2       => 'Voiture - Berline - Électrique (2 personnes)',
-        self::CAR_SEDAN_ELECTRIC_3       => 'Voiture - Berline - Électrique (3 personnes)',
-        self::CAR_SEDAN_ELECTRIC_4       => 'Voiture - Berline - Électrique (4 personnes)',
-        self::CAR_SEDAN_ELECTRIC_5       => 'Voiture - Berline - Électrique (5 personnes)',
-        self::CAR_SEDAN_HYBRID           => 'Voiture - Berline - Hybride non rechargeable',
-        self::CAR_SEDAN_HYBRID_2         => 'Voiture - Berline - Hybride non rechargeable (2 personnes)',
-        self::CAR_SEDAN_HYBRID_3         => 'Voiture - Berline - Hybride non rechargeable (3 personnes)',
-        self::CAR_SEDAN_HYBRID_4         => 'Voiture - Berline - Hybride non rechargeable (4 personnes)',
-        self::CAR_SEDAN_HYBRID_5         => 'Voiture - Berline - Hybride non rechargeable (5 personnes)',
-        self::CAR_SEDAN_PLUGIN_HYBRID    => 'Voiture - Berline - Hybride rechargeable',
-        self::CAR_SEDAN_PLUGIN_HYBRID_2  => 'Voiture - Berline - Hybride rechargeable (2 personnes)',
-        self::CAR_SEDAN_PLUGIN_HYBRID_3  => 'Voiture - Berline - Hybride rechargeable (3 personnes)',
-        self::CAR_SEDAN_PLUGIN_HYBRID_4  => 'Voiture - Berline - Hybride rechargeable (4 personnes)',
-        self::CAR_SEDAN_PLUGIN_HYBRID_5  => 'Voiture - Berline - Hybride rechargeable (5 personnes)',
         self::CAR_SUV_PETROL             => 'Voiture - SUV - Essence',
         self::CAR_SUV_PETROL_2           => 'Voiture - SUV - Essence (2 personnes)',
         self::CAR_SUV_PETROL_3           => 'Voiture - SUV - Essence (3 personnes)',
@@ -388,31 +338,6 @@ class TransportsEnum
         self::CAR_MEDIUM_PLUGIN_HYBRID_3 => '🚗🔋👥',
         self::CAR_MEDIUM_PLUGIN_HYBRID_4 => '🚗🔋👥',
         self::CAR_MEDIUM_PLUGIN_HYBRID_5 => '🚗🔋👥',
-        self::CAR_SEDAN_PETROL           => '🚗',
-        self::CAR_SEDAN_PETROL_2         => '🚗👥',
-        self::CAR_SEDAN_PETROL_3         => '🚗👥',
-        self::CAR_SEDAN_PETROL_4         => '🚗👥',
-        self::CAR_SEDAN_PETROL_5         => '🚗👥',
-        self::CAR_SEDAN_DIESEL           => '🚗',
-        self::CAR_SEDAN_DIESEL_2         => '🚗👥',
-        self::CAR_SEDAN_DIESEL_3         => '🚗👥',
-        self::CAR_SEDAN_DIESEL_4         => '🚗👥',
-        self::CAR_SEDAN_DIESEL_5         => '🚗👥',
-        self::CAR_SEDAN_ELECTRIC         => '🚗⚡',
-        self::CAR_SEDAN_ELECTRIC_2       => '🚗⚡👥',
-        self::CAR_SEDAN_ELECTRIC_3       => '🚗⚡👥',
-        self::CAR_SEDAN_ELECTRIC_4       => '🚗⚡👥',
-        self::CAR_SEDAN_ELECTRIC_5       => '🚗⚡👥',
-        self::CAR_SEDAN_HYBRID           => '🚗🔋',
-        self::CAR_SEDAN_HYBRID_2         => '🚗🔋👥',
-        self::CAR_SEDAN_HYBRID_3         => '🚗🔋👥',
-        self::CAR_SEDAN_HYBRID_4         => '🚗🔋👥',
-        self::CAR_SEDAN_HYBRID_5         => '🚗🔋👥',
-        self::CAR_SEDAN_PLUGIN_HYBRID    => '🚗🔋',
-        self::CAR_SEDAN_PLUGIN_HYBRID_2  => '🚗🔋👥',
-        self::CAR_SEDAN_PLUGIN_HYBRID_3  => '🚗🔋👥',
-        self::CAR_SEDAN_PLUGIN_HYBRID_4  => '🚗🔋👥',
-        self::CAR_SEDAN_PLUGIN_HYBRID_5  => '🚗🔋👥',
         self::CAR_SUV_PETROL             => '🚗',
         self::CAR_SUV_PETROL_2           => '🚗👥',
         self::CAR_SUV_PETROL_3           => '🚗👥',
@@ -565,31 +490,6 @@ class TransportsEnum
             self::CAR_MEDIUM_PLUGIN_HYBRID_3,
             self::CAR_MEDIUM_PLUGIN_HYBRID_4,
             self::CAR_MEDIUM_PLUGIN_HYBRID_5,
-            self::CAR_SEDAN_PETROL,
-            self::CAR_SEDAN_PETROL_2,
-            self::CAR_SEDAN_PETROL_3,
-            self::CAR_SEDAN_PETROL_4,
-            self::CAR_SEDAN_PETROL_5,
-            self::CAR_SEDAN_DIESEL,
-            self::CAR_SEDAN_DIESEL_2,
-            self::CAR_SEDAN_DIESEL_3,
-            self::CAR_SEDAN_DIESEL_4,
-            self::CAR_SEDAN_DIESEL_5,
-            self::CAR_SEDAN_ELECTRIC,
-            self::CAR_SEDAN_ELECTRIC_2,
-            self::CAR_SEDAN_ELECTRIC_3,
-            self::CAR_SEDAN_ELECTRIC_4,
-            self::CAR_SEDAN_ELECTRIC_5,
-            self::CAR_SEDAN_HYBRID,
-            self::CAR_SEDAN_HYBRID_2,
-            self::CAR_SEDAN_HYBRID_3,
-            self::CAR_SEDAN_HYBRID_4,
-            self::CAR_SEDAN_HYBRID_5,
-            self::CAR_SEDAN_PLUGIN_HYBRID,
-            self::CAR_SEDAN_PLUGIN_HYBRID_2,
-            self::CAR_SEDAN_PLUGIN_HYBRID_3,
-            self::CAR_SEDAN_PLUGIN_HYBRID_4,
-            self::CAR_SEDAN_PLUGIN_HYBRID_5,
             self::CAR_SUV_PETROL,
             self::CAR_SUV_PETROL_2,
             self::CAR_SUV_PETROL_3,
